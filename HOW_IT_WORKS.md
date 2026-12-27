@@ -1,0 +1,199 @@
+# How it works
+
+How Home Assistant notices a camera that sleeps, what the two say to
+each other, and what that means for security. The last part is for
+whoever wants to change the code.
+
+- [The short version](#the-short-version)
+- [Noticing a wake-up](#noticing-a-wake-up)
+- [A visit](#a-visit)
+- [Keeping a camera awake](#keeping-a-camera-awake)
+- [The video](#the-video)
+- [Waking a camera](#waking-a-camera)
+- [Security model](#security-model)
+- [The protocol](#the-protocol)
+- [The code](#the-code)
+
+## The short version
+
+```
+Home Assistant ──► camera, TCP port 34567, about once a second
+   │
+   ├── no answer: it sleeps
+   │
+   └── it answers: it woke ──► Awake
+         one login, a picture, the battery, a wait for its alarm ──► Motion
+         then the connection is closed, and the camera sleeps again
+```
+
+- **Home Assistant connects to the camera**, never the other way
+  round.
+- **Nothing is ever written to a camera.** No setting is changed.
+- **The integration contacts nothing but your cameras.** It has no
+  dependency outside Home Assistant and makes no connection to the
+  internet.
+
+## Noticing a wake-up
+
+A solar camera has a small motion sensor (PIR) that stays on while the
+rest of it sleeps. A motion wakes the camera, it stays awake for about
+12 seconds, and only then does its port answer. So a port that opens
+is the first sign that something happened, and for most wake-ups the
+only one.
+
+`watcher.py` tries the port of each camera, waits half a second for an
+answer, pauses for half a second and tries again. A sleeping camera
+does not notice: its network chip answers a ping by itself, and
+nothing answers a TCP connection.
+
+A camera counts as asleep again after 5 seconds without an answer,
+since a single try fails now and then during a wake-up.
+
+## A visit
+
+One wake-up is one visit, with one login:
+
+1. **The login.** A login the camera refuses is never sent again: see
+   [The camera's password](#the-cameras-password).
+2. **The serial number** has to be the one that was set up. Addresses
+   change hands, and another camera is left alone.
+3. **The subscription to alarms.** The camera sends its motion alarm
+   only to whoever is subscribed by then, 1.4 seconds after its port
+   opened in the middle of the cases and 2.9 at most. This is why the
+   port is tried so often.
+4. **A picture**, which takes about a quarter of a second.
+5. **The battery.** It could be read like a setting, but what is
+   stored there is often wrong. The camera is asked to report it
+   instead.
+6. **The wait for the alarm**, until 3 seconds after the port opened,
+   or 2 seconds after a motion. Then the connection is closed.
+
+If three logins in a row fail without being refused, the next is tried
+an hour later.
+
+## Keeping a camera awake
+
+A connection somebody is logged in over keeps the camera awake: one was
+held for 50 seconds without a break. When it was closed, the camera
+slept at once in one case and after 1.6 seconds in another.
+
+So the connection is simply not closed while **Keep awake** is on or
+someone looks at the pictures, and a video keeps the camera awake by
+itself. All of it ends after 5 minutes, and the camera is then left
+alone until it has slept, because every second awake costs battery.
+
+## The video
+
+The cameras serve no video that Home Assistant's players understand:
+the RTSP port is closed, and the video comes over their own protocol.
+
+- `dvrip.py` puts the camera's frames together again;
+- `video.py` shares one connection between everyone who looks at a
+  stream, and gives each frame its time, since the camera sends no
+  usable one;
+- `rtsp.py` is a small RTSP server that hands the frames to Home
+  Assistant's players. Nothing is converted, only repacked: 14 seconds
+  of the full-size stream took 0.35 seconds of processor time on a
+  computer.
+
+Each stream has a connection of its own, and both can be open at the
+same time.
+
+## Waking a camera
+
+Nothing here wakes a camera. The one request on the local network that
+is meant to do it does not work on the cameras it was tried on.
+
+- **What the app does.** The maker's public software kit shows it. To
+  wake a camera, the app does two things at once: it asks the maker's
+  server, to which the camera keeps a connection while it sleeps, and
+  it broadcasts a packet on its own network, about ten times a second
+  until the camera answers. The packet goes to UDP port 4569, from
+  port 6008, and is 64 bytes long: `M1WQ`, the bytes `10 00`,
+  `000000`, and zeros. It names no camera and carries no password.
+- **What was tried.** That very broadcast, from inside the cameras' own
+  network, about ten times a second for 15 seconds, with sleeping
+  cameras in reach. They slept on, during it and for the 20 seconds
+  after.
+  Sent straight to a camera's address it did not work either, nor did
+  a search request to UDP ports 34569 and 34571. Other models or a
+  newer firmware may still react to it.
+- **The way through the maker's server** needs the login of an iCSee
+  account. It is not used: this integration is a local one.
+
+If you know more, please open an issue.
+
+## Security model
+
+### What is exposed
+
+- **No port is opened on your network.** The video server listens on
+  `127.0.0.1` only, which other machines cannot reach.
+- **A stream's address holds a random word**, made anew at every start
+  of Home Assistant. Another program on the same machine has to know
+  it to open the stream. No address holds a camera's password.
+
+### The camera's password
+
+- **It is stored in the camera's entry**, which Home Assistant keeps
+  in its own storage in plain text, as it keeps every integration's
+  credentials. It is therefore in every Home Assistant backup.
+- **It is never shown.** It is in no entity state or attribute and in
+  no log line, and no dialog shows a stored one.
+- **It is not sent as it is.** The login carries a digest of it. That
+  digest is short, is the same every time and is made with MD5, which
+  is what the cameras' protocol uses. Whoever records a login on your
+  network can use the digest to log in to the camera. So keep the
+  camera's password different from every other one you have.
+- **It is sent once per attempt.** A login a camera refused in a
+  dialog is not sent again for 30 minutes, and after three refused
+  logins nothing is sent to that address until the 30 minutes are
+  over. A login an entry holds and the camera refuses is not sent
+  again until it is changed or Home Assistant restarts.
+- **Only an administrator** can add or change a camera.
+
+### What travels in the clear
+
+Nothing between the camera and Home Assistant is encrypted: not the
+login's digest, not the pictures, not the video. That is how these
+cameras speak on a local network.
+
+To report a security problem, see [SECURITY.md](SECURITY.md).
+
+## The protocol
+
+The cameras speak a protocol known as DVRIP or Sofia, on TCP port
+34567. The first lines of `dvrip.py` describe the packets and the
+messages that are used. What was learned from a real camera
+(LPG-X4-ES):
+
+- **The claim before a video** can be answered with an error (103),
+  and the video comes all the same.
+- **The size of a picture does not fit its header.** The width of the
+  large stream is cut off there, so the players take the size from the
+  video itself.
+- **The pictures a second** are in the lower five bits of their byte.
+  The upper three hold something else on the smaller stream.
+- **The battery report** comes as message 2024, right after the answer
+  to the request (1611). `electable` in it is 0 for not charging, 1
+  for charging, 2 for full and 3 for unknown.
+- **A picture can be taken while a video runs**, over the same
+  connection.
+- **A key picture comes every 2 seconds** in both streams.
+- **The sound** is G.711 (A-law), 8 kHz.
+
+## The code
+
+| Module | What it does | Needs Home Assistant |
+|---|---|---|
+| `dvrip.py` | The protocol: packets, login, requests, alarms, frames | No |
+| `watcher.py` | Tries the port, makes the visits, keeps a camera awake | No |
+| `video.py` | Shares a stream between its viewers | No |
+| `rtsp.py` | The video server on localhost | No |
+| `__init__.py` | The hub the entries share, devices, set-up | Yes |
+| `config_flow.py` | Add device and Reconfigure | Yes |
+| `entity.py`, `camera.py`, `image.py`, `binary_sensor.py`, `sensor.py`, `switch.py` | The entities | Yes |
+
+The four modules that do not need Home Assistant are tested with
+Python alone, against a stand-in camera on localhost
+(`tests/protocol`). No test reaches a real camera.

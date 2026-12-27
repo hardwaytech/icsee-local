@@ -1,0 +1,84 @@
+# Supported devices
+
+ICSee Local was developed on one camera model. Every other model is
+**untested**: it may work fully, in part, or not at all, and the only
+way to know is to try it. If you do, please send a
+[camera report](https://github.com/hardwaytech/icsee-local/issues/new/choose),
+whether it worked or not.
+
+The model and the firmware are the ones the camera itself reports.
+Home Assistant shows them under "Device info" on the camera's device
+page.
+
+## LPG-X4-ES
+
+A solar camera with a battery, made by XiongMai (`XM530V200`), firmware
+`V5.00.R02.000807B0`.
+
+| | |
+|---|---|
+| Port 34567 | Answers only while the camera is awake |
+| Motion alarm | `PIRAlarm`, sent 1.4 s after the port opened in the middle, 2.9 s at most |
+| Picture on request | JPEG, 18 to 27 KB, in about 0.25 s |
+| Battery | Percent and charging, reported on request |
+| Low video | H.265, 800x448, 12 pictures a second |
+| High video | H.265, 2560x1440, 12 pictures a second |
+| Sound | G.711 A-law, 8 kHz |
+| RTSP | No |
+| Web page | Port 80, only while awake; not used |
+
+## What was tested, and how
+
+**On a real camera**, with test programs that send the same requests
+as the integration, over two wake-ups:
+
+- the login, the serial number, model and firmware;
+- a picture, alone and while a video was running;
+- the battery report;
+- both video streams, alone and at the same time over two connections;
+- that a held connection keeps the camera awake, for 50 seconds in one
+  case and 15 in the other.
+
+**On a real camera, over two weeks**, with an older script that watched
+the port in the same way: about one wake-up in six came with a report
+of a motion.
+
+**With the recorded video of a real camera**, replayed by a simulated
+one: both streams through the integration's video server, read by
+`ffmpeg`.
+
+**Against a simulated camera only** (the test suite in `tests/`):
+
+- the integration's own watch, from the wake-up to the end of the
+  visit, and **Keep awake**;
+- what happens at a refused login and at another camera's address.
+
+**Not tried yet:**
+
+- the integration as a whole on a real camera, with its dialogs, its
+  entities and Home Assistant's players;
+- how a camera reports a motion while a connection is held for longer;
+- a camera with a password that was changed in the iCSee app;
+- cameras with two lenses, with pan and tilt, or with a mobile network
+  card.
+
+## Other models
+
+For an untested camera to work, it has to do what this one does:
+
+| What the integration relies on | What happens without it |
+|---|---|
+| It answers on TCP port 34567 when it wakes | **Add device** waits in vain |
+| It takes a login with its user and password there | **Add device** says the login was refused, or that it did not work |
+| It reports a motion as `PIRAlarm`, `HumanDetect`, `appEventHumanDetectAlarm`, `MotionDetect` or `VideoMotion` | **Awake** works and **Motion** never turns on |
+| It takes a picture on request (`OPSNAP`) | **Picture** stays unknown |
+| It reports its battery (`Dev.ElectCapacity`) | **Battery** and **Charging** stay unknown |
+| Its video is H.264 or H.265 | **Low** and **High** do not play |
+
+A camera of the iCSee app that is always on, with a power supply, is
+awake all the time for this integration: it would be visited once, at
+the start, and its motions would not be noticed. This integration is
+not for those.
+
+Adding an untested camera is safe to try: the integration logs in once
+and writes nothing to it.

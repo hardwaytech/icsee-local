@@ -1,0 +1,52 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add an iCSee camera",
+        "description": "The camera is asleep now, and a sleeping camera answers nothing. So after you submit, Home Assistant waits for it to wake up, and you wake it: walk in front of it, or open its live video in the iCSee app. The name and the area are asked last.",
+        "data": {
+          "host": "Address",
+          "user": "User",
+          "password": "Password"
+        },
+        "data_description": {
+          "host": "The camera's IP address on your network. Your router shows it. Reserve it there for the camera: an address that changes has to be changed here too.",
+          "user": "\"admin\", unless another user was made on the camera.",
+          "password": "The camera's own password, not the one of your iCSee account. In the iCSee app it is in the camera's settings, under the password management. Leave it empty if the camera has none."
+        }
+      },
+      "reconfigure": {
+        "title": "Change {name}",
+        "description": "The camera's new address, user or password, or the address of the camera that replaced it. After you submit, Home Assistant waits for the camera to wake up and logs in to it once: walk in front of it, or open its live video in the iCSee app. The device and its entities stay as they are.",
+        "data": {
+          "host": "Address",
+          "user": "User",
+          "password": "Password"
+        },
+        "data_description": {
+          "host": "The camera's IP address on your network. Your router shows it.",
+          "password": "Leave it empty to keep the password as it is."
+        }
+      }
+    },
+    "progress": {
+      "wake": "Waiting for the camera at {host} to wake up, for {minutes} minutes at most. Walk in front of it now, or open its live video in the iCSee app and leave it open."
+    },
+    "error": {
+      "invalid_host": "This is not an IP address or a host name.",
+      "user_needed": "The camera's user is needed.",
+      "already_configured": "This camera is already set up, as \"{other}\".",
+      "never_woke": "Nothing answered at {host} in {minutes} minutes. Check that this is the camera's address and that Home Assistant can reach it (TCP port 34567), then submit again and wake the camera: walk in front of it, or open its live video in the iCSee app.",
+      "wrong_login": "The camera refused this user and password. It was tried once and is not tried again: several wrong logins in a row lock the camera's account. Type the right ones.",
+      "already_refused": "The camera refused this very user and password a short while ago, so they were not sent again. Type other ones, or wait {minutes} min.",
+      "too_many_refusals": "The camera refused three logins. To keep its account from being locked, nothing more is sent to it for {minutes} min.",
+      "camera_failed": "Something answered at {host}, but it did not work: {reason}. Submit again to try once more."
+    },
+    "abort": {
+      "already_configured": "This camera is already set up.",
+      "not_running": "ICSee Local is not running. The reason is in the Home Assistant log.",
+      "reconfigure_successful": "The camera was checked and its entry updated.",
+      "reauth_successful": "The camera took the new login."
+    }
+  }
+}

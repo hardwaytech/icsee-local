@@ -1,0 +1,330 @@
+"""The watch of a sleeping camera, against a stand-in on localhost that sleeps and wakes.
+
+    python3 -m unittest tests.protocol.test_watcher
+"""
+
+import asyncio
+import importlib
+import unittest
+from unittest.mock import patch
+
+from tests.fake_camera import FIRMWARE, HOST, MODEL, OTHER_SERIAL, PASSWORD, SERIAL, USER, FakeCamera
+
+dvrip = importlib.import_module("icsee_local.dvrip")
+watcher = importlib.import_module("icsee_local.watcher")
+
+# The waits of the real thing, made short.
+QUICK = {"PROBE_TIMEOUT": 0.2, "PROBE_PAUSE": 0.02, "WAKE_GAP": 0.15, "ALARM_WAIT": 0.3, "LINGER": 0.1,
+         "FEED_LINGER": 0.1, "SAME_ALARM": 0.05}
+
+
+class WatchTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.cameras, self.watches, self.motions = [], [], []
+        for name, value in QUICK.items():
+            self.change(name, value)
+
+    async def asyncTearDown(self):
+        for watch in self.watches:
+            await watch.stop()
+        for camera in self.cameras:
+            await camera.sleep()
+
+    def change(self, name, value, module=watcher):
+        patcher = patch.object(module, name, value)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def camera(self, awake=False, **options):
+        """A camera that was awake once, so that its port is known, and sleeps unless `awake`."""
+        camera = await FakeCamera(**options).wake()
+        self.cameras.append(camera)
+        self.change("PORT", camera.port, dvrip)
+        if not awake:
+            await camera.sleep()
+        return camera
+
+    def watch(self, password=PASSWORD, serial=SERIAL):
+        watch = watcher.Watch(watcher.Camera("porch", HOST, USER, password, serial), lambda: None,
+                              lambda: self.motions.append(watch.alarm))
+        self.watches.append(watch)
+        watch.start()
+        return watch
+
+    async def until(self, condition, seconds=3.0):
+        async with asyncio.timeout(seconds):
+            while not condition():
+                await asyncio.sleep(0.01)
+
+    # ------------------------------------------------------------ a wake-up
+
+    async def test_a_sleeping_camera_is_left_asleep(self):
+        await self.camera()
+        watch = self.watch()
+        await asyncio.sleep(0.2)
+        self.assertFalse(watch.awake)
+        self.assertIsNone(watch.last_wake)
+
+    async def test_a_wake_up_with_a_motion_is_read_in_one_login_and_the_camera_let_go(self):
+        camera = await self.camera()
+        watch = self.watch()
+        await camera.wake()
+        await self.until(lambda: self.motions and watch.battery and watch.picture)
+        await self.until(lambda: camera.held == 0)
+        self.assertEqual(self.motions, ["PIRAlarm"])
+        self.assertTrue(watch.awake)
+        self.assertEqual((watch.battery.percent, watch.battery.charging), (83, True))
+        self.assertEqual((watch.about.serial, watch.about.model, watch.about.firmware), (SERIAL, MODEL, FIRMWARE))
+        await asyncio.sleep(0.2)
+        self.assertEqual(camera.logins, 1)          # still awake, and not logged in to again
+        await camera.sleep()
+        await self.until(lambda: not watch.awake)
+
+    async def test_a_wake_up_without_an_alarm_is_no_motion(self):
+        camera = await self.camera(alarm=None)
+        watch = self.watch()
+        await camera.wake()
+        await self.until(lambda: watch.picture and camera.held == 0)
+        self.assertEqual((self.motions, watch.last_motion), ([], None))
+        self.assertIsNotNone(watch.last_wake)
+
+    async def test_an_alarm_that_is_no_motion_is_not_told_as_one(self):
+        camera = await self.camera(alarm="StorageLowSpace")
+        watch = self.watch()
+        await camera.wake()
+        await self.until(lambda: watch.picture and camera.held == 0)
+        self.assertEqual(self.motions, [])
+
+    async def test_every_wake_up_is_a_visit_of_its_own(self):
+        camera = await self.camera()
+        watch = self.watch()
+        for number in (1, 2):
+            await camera.wake()
+            await self.until(lambda number=number: camera.logins == number and camera.held == 0)
+            await camera.sleep()
+            await self.until(lambda: not watch.awake)
+        self.assertEqual(len(self.motions), 2)
+
+    async def test_a_motion_gets_a_picture_of_its_own(self):
+        camera = await self.camera(alarm_after=0.1)
+        watch = self.watch()
+        await camera.wake()
+        await self.until(lambda: watch.picture and watch.picture.motion)
+        self.assertEqual(camera.pictures_taken, 2)
+
+    async def test_a_battery_the_camera_does_not_know_is_not_believed(self):
+        camera = await self.camera(percent=15, electable=3)
+        watch = self.watch()
+        await camera.wake()
+        await self.until(lambda: watch.picture and camera.held == 0)
+        self.assertIsNone(watch.battery)
+
+    async def test_a_battery_told_in_the_answer_itself_is_read_too(self):
+        camera = await self.camera(report_in_answer=True, percent=64, electable=2)
+        watch = self.watch()
+        await camera.wake()
+        await self.until(lambda: watch.battery)
+        self.assertEqual((watch.battery.percent, watch.battery.charging), (64, False))
+
+    async def test_a_camera_that_gives_no_picture_and_no_battery_still_tells_its_motion(self):
+        self.change("ANSWER_TIMEOUT", 0.1, dvrip)
+        camera = await self.camera(pictures=False, answer_report=False, alarm_after=0.02)
+        watch = self.watch()
+        await camera.wake()
+        await self.until(lambda: self.motions)
+        self.assertIsNone(watch.picture)
+
+    # ------------------------------------------------------------ logins
+
+    async def test_a_refused_login_is_sent_once_and_never_again(self):
+        camera = await self.camera()
+        watch = self.watch(password="made-up-wrong-one")
+        for _ in range(3):
+            await camera.wake()
+            await self.until(lambda: watch.awake)
+            await asyncio.sleep(0.1)
+            await camera.sleep()
+            await self.until(lambda: not watch.awake)
+        watch.set_keep_awake(True)
+        await camera.wake()
+        await self.until(lambda: watch.awake)
+        self.assertIsNone(await watch.video("low"))
+        await asyncio.sleep(0.1)
+        self.assertEqual((camera.logins, camera.refused, watch.problem), (1, 1, watcher.REFUSED))
+
+    async def test_another_camera_at_the_address_is_left_alone(self):
+        camera = await self.camera(serial=OTHER_SERIAL)
+        watch = self.watch()
+        await camera.wake()
+        await self.until(lambda: watch.problem)
+        self.assertEqual(watch.problem, watcher.OTHER_CAMERA)
+        await camera.sleep()
+        await self.until(lambda: not watch.awake)
+        await camera.wake()
+        await self.until(lambda: watch.awake)
+        await asyncio.sleep(0.1)
+        self.assertEqual((camera.logins, self.motions, watch.picture), (1, [], None))
+
+    async def test_after_three_logins_that_did_not_work_there_is_a_pause(self):
+        camera = await self.camera(login_code=101)
+        watch = self.watch()
+        with self.assertLogs("icsee_local.watcher", "WARNING"):
+            for _ in range(5):
+                await camera.wake()
+                await self.until(lambda: watch.awake)
+                await asyncio.sleep(0.05)
+                await camera.sleep()
+                await self.until(lambda: not watch.awake)
+        self.assertEqual(camera.logins, watcher.MAX_FAILURES)
+
+    async def test_the_password_is_neither_sent_nor_shown(self):
+        camera = await self.camera()
+        watch = self.watch()
+        await camera.wake()
+        await self.until(lambda: camera.logins)
+        self.assertNotIn(PASSWORD.encode(), camera.raw)
+        self.assertNotIn(PASSWORD, repr(watch.camera))
+
+    # ------------------------------------------------------------ kept awake
+
+    async def test_keep_awake_holds_the_camera_from_its_next_wake_up_until_it_is_turned_off(self):
+        camera = await self.camera()
+        watch = self.watch()
+        watch.set_keep_awake(True)
+        await camera.wake()
+        await self.until(lambda: watch._hold)
+        await asyncio.sleep(0.3)
+        self.assertEqual((camera.held, camera.logins), (1, 1))
+        watch.set_keep_awake(False)
+        await self.until(lambda: camera.held == 0)
+
+    async def test_a_motion_while_the_camera_is_held_is_told(self):
+        self.change("SAME_ALARM", 0.0)
+        camera = await self.camera(alarm=None)
+        watch = self.watch()
+        watch.set_keep_awake(True)
+        await camera.wake()
+        await self.until(lambda: watch._hold)
+        camera.move("HumanDetect")
+        await self.until(lambda: self.motions == ["HumanDetect"])
+
+    async def test_one_alarm_told_twice_in_a_row_is_one_motion(self):
+        self.change("SAME_ALARM", 0.2)
+        camera = await self.camera(alarm=None)
+        watch = self.watch()
+        watch.set_keep_awake(True)
+        await camera.wake()
+        await self.until(lambda: watch._hold)
+        camera.move()
+        camera.move()
+        await self.until(lambda: self.motions)
+        await asyncio.sleep(0.25)
+        self.assertEqual(self.motions, ["PIRAlarm"])
+        camera.move()
+        await self.until(lambda: len(self.motions) == 2)
+
+    async def test_a_camera_is_let_go_after_the_limit_and_left_alone_until_it_slept(self):
+        self.change("HOLD_LIMIT", 0.3)
+        camera = await self.camera()
+        watch = self.watch()
+        watch.set_keep_awake(True)
+        await camera.wake()
+        await self.until(lambda: watch.resting)
+        await self.until(lambda: camera.held == 0)
+        self.assertFalse(watch.keep_awake)
+        self.assertIsNone(await watch.video("low"))
+        await camera.sleep()
+        await self.until(lambda: not watch.awake)
+        self.assertFalse(watch.resting)
+
+    async def test_someone_who_looks_at_the_pictures_keeps_the_camera_awake_and_gets_new_ones(self):
+        self.change("FRESH", 0.0)
+        camera = await self.camera(alarm=None)
+        watch = self.watch()
+        with watch.looking():
+            await camera.wake()
+            await self.until(lambda: watch._hold)
+            first = await watch.current_picture()
+            self.assertNotEqual(first, await watch.current_picture())
+        await self.until(lambda: camera.held == 0)
+
+    # ------------------------------------------------------------ video
+
+    async def test_there_is_no_video_of_a_sleeping_camera(self):
+        await self.camera()
+        self.assertIsNone(await self.watch().video("low"))
+
+    async def test_two_viewers_share_one_connection_and_the_last_one_ends_it(self):
+        camera = await self.camera(alarm=None)
+        watch = self.watch()
+        await camera.wake()
+        await self.until(lambda: watch.picture and camera.held == 0)
+        first, second = await watch.video("high"), await watch.video("high")
+        self.assertIs(first.feed, second.feed)
+        self.assertTrue(await first.feed.ready(2.0))
+        for viewer in (first, second):
+            _at, frame = await anext(viewer)
+            self.assertTrue(frame.key)
+        self.assertEqual((camera.held, camera.logins), (1, 2))
+        first.leave()
+        await asyncio.sleep(0.2)
+        self.assertEqual(camera.held, 1)
+        second.leave()
+        await self.until(lambda: camera.held == 0)
+
+    async def test_the_video_plays_although_the_claim_is_answered_with_an_error(self):
+        camera = await self.camera(alarm=None, claim_code=103)
+        watch = self.watch()
+        await camera.wake()
+        await self.until(lambda: watch.can_play)
+        viewer = await watch.video("high")
+        self.assertTrue(await viewer.feed.ready(2.0))
+        viewer.leave()
+
+    async def test_a_viewer_is_told_when_the_camera_goes_away(self):
+        camera = await self.camera(alarm=None)
+        watch = self.watch()
+        await camera.wake()
+        await self.until(lambda: watch.can_play)
+        viewer = await watch.video("low")
+        await viewer.feed.ready(2.0)
+        await camera.sleep()
+        async with asyncio.timeout(2.0):
+            async for _ in viewer:
+                pass
+
+    async def test_stopping_closes_everything(self):
+        camera = await self.camera()
+        watch = self.watch()
+        watch.set_keep_awake(True)
+        await camera.wake()
+        await self.until(lambda: watch._hold)
+        await watch.video("low")
+        await watch.stop()
+        await self.until(lambda: camera.held == 0)
+
+    # ------------------------------------------------------------ the first meeting
+
+    async def test_a_new_camera_is_waited_for_and_logged_in_to_once(self):
+        camera = await self.camera()
+        meeting = asyncio.create_task(watcher.meet(HOST, USER, PASSWORD, 3.0))
+        await asyncio.sleep(0.1)
+        self.assertFalse(meeting.done())
+        await camera.wake()
+        met = await meeting
+        self.assertEqual((met.about.serial, met.battery.percent), (SERIAL, 83))
+        self.assertTrue(met.picture.data.startswith(b"\xff\xd8"))
+        self.assertEqual(camera.logins, 1)
+
+    async def test_a_new_camera_that_never_wakes_or_refuses(self):
+        camera = await self.camera()
+        with self.assertRaises(watcher.NeverWoke):
+            await watcher.meet(HOST, USER, PASSWORD, 0.1)
+        await camera.wake()
+        with self.assertRaises(dvrip.LoginRefused):
+            await watcher.meet(HOST, USER, "made-up-wrong-one", 1.0)
+        self.assertEqual(camera.logins, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,67 @@
+name: Camera report
+description: Tell us how a camera model behaves with the integration, whether it works or not
+labels: ["camera"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The integration was developed on one model. Every other model is untested until someone
+        tries it, so a report is useful whether the camera works or not: it is how
+        [DEVICES.md](https://github.com/hardwaytech/icsee-local/blob/main/DEVICES.md) grows.
+
+        **Take out the camera's serial number, its password, and any public address of yours
+        before you paste anything.**
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: As "Device info" shows it, or as printed on the camera.
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware
+      description: As "Device info" shows it, or the iCSee app under the camera's details.
+    validations:
+      required: true
+  - type: dropdown
+    id: power
+    attributes:
+      label: Power
+      options:
+        - Battery with a solar panel
+        - Battery
+        - Power supply
+    validations:
+      required: true
+  - type: dropdown
+    id: added
+    attributes:
+      label: Add device
+      description: Did "Add device" make the camera's entry?
+      options:
+        - "Yes"
+        - "No: nothing answered, although the camera was awake"
+        - "No: the login was refused"
+        - "No: something else (say what, below)"
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works
+      options:
+        - label: Awake turns on when the camera wakes, and off after it
+        - label: Motion turns on when something moves
+        - label: Picture shows a new picture at a wake-up
+        - label: Battery shows what the iCSee app shows
+        - label: Keep awake keeps the camera awake
+        - label: The Low video plays
+        - label: The High video plays
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+    validations:
+      required: false
