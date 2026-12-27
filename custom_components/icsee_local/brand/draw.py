@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Draws the integration's icon: a small camera under the sun, on a tile the colour of an evening
-sky. Home Assistant (2026.3 or newer) shows brand/icon.png and brand/icon@2x.png of a custom
+"""Draws the integration's icon, after the look of the iCSee app's own icon: a teal eye made of
+rings, with a brown pupil, on a white tile. Where the app's eye has a white glint, this one has a
+small sun: the cameras are solar ones. And in its pupil is a house: they are used at home, with no
+cloud. Home Assistant (2026.3 or newer) shows brand/icon.png and brand/icon@2x.png of a custom
 integration on Settings > Devices & services.
 
     python3 draw.py            writes icon.png (256 px) and icon@2x.png (512 px) next to it
     python3 draw.py 48 x.png   one size, to another file (to see how it reads when small)
 
-Nothing of the iCSee app's artwork is in it: every shape is drawn from the numbers below.
+Nothing of the app's artwork is copied: every shape here is drawn from the numbers below.
 Standard library only: shapes are tested point by point, 16 points per pixel.
 """
 
@@ -18,15 +20,18 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WHITE = (255, 255, 255)
-SKY = (24, 84, 160)                # the tile
-DUSK = (18, 66, 132)               # its darker lower part
-SUN = (255, 196, 46)
-GLASS = (20, 40, 72)               # the lens
+PALE = (112, 202, 196)             # the eye, from the outside in
+DEEP = (0, 168, 155)
+TEAL = (52, 180, 176)
+BROWN = (84, 56, 44)
+SUN = (255, 184, 28)
 SAMPLES = 4                        # per pixel, each way
 
-SUN_AT, SUN_SIZE = (0.735, 0.265), 0.105
-RAYS = (0.140, 0.190, 0.017)       # where a ray starts and ends, from the sun's middle, and half its width
-LENS = (0.435, 0.560)
+EYE = (0.500, 0.515)
+RINGS = ((0.405, PALE), (0.290, DEEP), (0.240, TEAL), (0.172, BROWN))     # how far each reaches, and its colour
+SUN_AT, SUN_SIZE = (0.232, 0.232), 0.078
+RAYS = (0.102, 0.142, 0.015)       # where a ray starts and ends, from the sun's middle, and half its width
+SKY = 0.166                        # the white around the sun, which sets it off from the eye
 
 
 def box(x, y, left, top, right, bottom, radius=0.0):
@@ -35,10 +40,6 @@ def box(x, y, left, top, right, bottom, radius=0.0):
     dx = abs(x - cx) - ((right - left) / 2 - radius)
     dy = abs(y - cy) - ((bottom - top) / 2 - radius)
     return math.hypot(max(dx, 0.0), max(dy, 0.0)) + min(max(dx, dy), 0.0) <= radius
-
-
-def mix(below, above, share):
-    return tuple(round(a + (b - a) * share) for a, b in zip(below, above, strict=True))
 
 
 def ray(x, y):
@@ -51,27 +52,31 @@ def ray(x, y):
     return RAYS[0] <= along <= RAYS[1] and across <= RAYS[2]
 
 
+def house(x, y):
+    """Whether (x, y) is on the house in the pupil: a roof and walls, with a door cut out."""
+    side = abs(x - EYE[0])
+    top, eaves, floor = EYE[1] - 0.105, EYE[1] - 0.010, EYE[1] + 0.088
+    if box(x, y, EYE[0] - 0.022, EYE[1] + 0.028, EYE[0] + 0.022, floor + 0.01):
+        return False
+    return (top <= y <= eaves and side <= 0.112 * (y - top) / (eaves - top)) or (eaves <= y <= floor and side <= 0.076)
+
+
 def colour(x, y):
     """The colour at a point of the unit square, or None outside the tile. Later shapes
     cover earlier ones."""
     if not box(x, y, 0, 0, 1, 1, 0.22):
         return None
-    paint = mix(SKY, DUSK, max(0.0, min(1.0, (y - 0.35) / 0.5)))
-    if math.hypot(x - SUN_AT[0], y - SUN_AT[1]) <= SUN_SIZE or ray(x, y):
-        paint = SUN
-    # the camera: its foot, its body, and the lens
-    if box(x, y, 0.395, 0.700, 0.475, 0.850, 0.0) or box(x, y, 0.300, 0.820, 0.570, 0.875, 0.027):
+    paint = WHITE
+    middle = math.hypot(x - EYE[0], y - EYE[1])
+    for reach, shade in RINGS:
+        if middle <= reach:
+            paint = shade
+    if house(x, y):
         paint = WHITE
-    if box(x, y, 0.170, 0.410, 0.700, 0.710, 0.110):
+    sun = math.hypot(x - SUN_AT[0], y - SUN_AT[1])
+    if sun <= SKY:
         paint = WHITE
-    middle = math.hypot(x - LENS[0], y - LENS[1])
-    if middle <= 0.108:
-        paint = GLASS
-    if middle <= 0.052:
-        paint = SKY
-    if math.hypot(x - LENS[0] - 0.030, y - LENS[1] + 0.032) <= 0.018:
-        paint = WHITE
-    if math.hypot(x - 0.620, y - 0.485) <= 0.020:       # its little light
+    if sun <= SUN_SIZE or ray(x, y):
         paint = SUN
     return paint
 

@@ -34,6 +34,9 @@ change with a firmware update.
 "iCSee" and "XiongMai" belong to their owners. This project is not
 affiliated with, endorsed by or supported by them.
 
+The icon was drawn for this project, after the look of the iCSee app's
+own. None of the app's artwork is in it.
+
 ## Contributors
 
 Reports of how other camera models behave, and pull requests, are
