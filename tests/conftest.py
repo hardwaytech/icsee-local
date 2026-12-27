@@ -19,7 +19,7 @@ from .fake_camera import HOST, PASSWORD, SERIAL, USER, FakeCamera
 DOMAIN = "icsee_local"
 
 # The waits of the real thing, made short.
-QUICK = {"PROBE_TIMEOUT": 0.2, "PROBE_PAUSE": 0.02, "WAKE_GAP": 0.15, "ALARM_WAIT": 0.3, "LINGER": 0.1,
+QUICK = {"PROBE_TIMEOUT": 0.2, "PROBE_EVERY": 0.02, "WAKE_GAP": 0.15, "ALARM_WAIT": 0.3, "LINGER": 0.1,
          "FEED_LINGER": 0.1, "SAME_ALARM": 0.05}
 
 

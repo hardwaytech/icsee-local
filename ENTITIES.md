@@ -102,23 +102,29 @@ address is the one the camera was set up with.
 
 | Seconds after the camera woke | |
 |---|---|
-| 0 to 1 | Home Assistant notices: **Awake** and **Last wake-up** |
-| right after | One login, then **Motion** and **Last motion**, the first **Picture**, **Battery** and **Charging** |
+| 0 to 0.5 | Home Assistant notices: **Awake** and **Last wake-up** |
+| 0.2 to 0.5 later | One login, and the camera takes the **Picture** |
+| 0.2 to 0.4 later | The serial number is checked. **Picture**, then **Motion** and **Last motion** |
+| right after | **Battery** and **Charging** |
 | about 1.4 | If the camera reports the motion as well: a second **Picture** |
 | about 3 | Home Assistant hangs up, unless **Keep awake** is on or someone looks at the video |
 
 An automation that starts with **Motion** has those seconds to turn
 **Keep awake** on. After a report of a motion the connection is held
-for 2 more seconds. The camera goes back to sleep soon after the last connection is
-closed: in the two cases that were measured, at once and after 1.6
-seconds.
+for 2 more seconds. The camera goes back to sleep soon after the last
+connection is closed: in the two cases that were measured, at once and
+after 1.6 seconds.
+
+The seconds are counted from when the camera first answers. Before that
+it has to start up, and how long that takes after something moved was
+not measured.
 
 ## Examples
 
 ### Send the picture of a motion
 
-The picture of the motion comes a moment after **Motion** turns on, so
-the automation waits for it.
+The picture of the motion is there when **Motion** turns on, so the
+automation uses it at once.
 
 ```yaml
 alias: Send a picture when something moves on the porch
@@ -128,10 +134,6 @@ triggers:
     from: "off"
     to: "on"
 actions:
-  - wait_for_trigger:
-      - trigger: state
-        entity_id: image.camera_porch_picture
-    timeout: 3
   - action: image.snapshot
     target:
       entity_id: image.camera_porch_picture

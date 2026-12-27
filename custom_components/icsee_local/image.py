@@ -1,8 +1,8 @@
 """The "Picture" image of a camera's device: the last picture the camera took for Home Assistant.
 
-One is taken at every wake-up, about a quarter of a second after the camera's port opened, and
-another when the camera tells a motion. The state is the time it was taken. `motion` is true for a
-picture taken at a motion, a wake-up included.
+One is taken at every wake-up, right after the login and before anything else is asked, and it is
+there when Motion turns on. Another is taken when the camera tells a motion. The state is the time
+it was taken. `motion` is true for a picture taken at a motion, a wake-up included.
 
 The picture is kept in memory: after a Home Assistant restart the entity is unknown until the camera
 wakes again. `image.snapshot` saves it to a file.

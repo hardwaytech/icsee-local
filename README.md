@@ -15,7 +15,8 @@ For each camera you add, you get:
 
 - **Motion**: on when something moved, which is what wakes the camera.
 - **Awake**: on while the camera is awake.
-- **Picture**: the last picture the camera took.
+- **Picture**: the last picture the camera took. One is taken at every
+  wake-up, before anything else is asked.
 - **Low and High**: its two live video streams, while it is awake.
 - **Keep awake**: a switch that keeps the camera awake once it woke,
   so that there is time to look at the video.
@@ -203,7 +204,7 @@ video for them.
 - **It reads and never writes.** No setting of a camera is changed.
   There is no pan and tilt, no light or siren, no two-way audio and no
   playback of recordings.
-- **The camera's port is tried about once a second**, all day. That is
+- **The camera's port is tried twice a second**, all day. That is
   the only way to notice a wake-up, and a sleeping camera does not
   notice it.
 - **The video is for Home Assistant's own players.** It is served on

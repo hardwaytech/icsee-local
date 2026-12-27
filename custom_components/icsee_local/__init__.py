@@ -6,7 +6,7 @@ makes its entry. "Reconfigure" on a camera's entry changes the three. Each camer
 one device.
 
 These cameras sleep almost always and answer nothing while they do. watcher.py tries the port of
-each one about once a second; a port that opens means the camera woke, and a short visit then reads
+each one twice a second; a port that opens means the camera woke, and a short visit then reads
 why, takes a picture and reads the battery. Its video can be opened while it is awake, and is handed
 to Home Assistant's players by a small server on localhost (rtsp.py).
 

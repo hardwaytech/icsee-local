@@ -17,13 +17,13 @@ whoever wants to change the code.
 ## The short version
 
 ```
-Home Assistant ──► camera, TCP port 34567, about once a second
+Home Assistant ──► camera, TCP port 34567, twice a second
    │
    ├── no answer: it sleeps
    │
    └── it answers: it woke ──► Awake
-         one login ──► Motion
-         a picture, the battery, a wait for its alarm
+         one login, a picture ──► Picture, Motion
+         the battery, a wait for its alarm
          then the connection is closed, and the camera sleeps again
 ```
 
@@ -46,7 +46,7 @@ iCSee app wakes a camera too, and nothing the camera says tells the two
 apart.
 
 `watcher.py` tries the port of each camera, waits half a second for an
-answer, pauses for half a second and tries again. A sleeping camera
+answer and tries again. A sleeping camera
 does not notice: its network chip answers a ping by itself, and
 nothing answers a TCP connection.
 
@@ -59,14 +59,17 @@ One wake-up is one visit, with one login:
 
 1. **The login.** A login the camera refuses is never sent again: see
    [The camera's password](#the-cameras-password).
-2. **The serial number** has to be the one that was set up. Addresses
-   change hands, and another camera is left alone. If it is the right
-   one, the wake-up is told as a motion.
-3. **The subscription to alarms.** The camera sends its motion alarm,
-   if it sends one, only to whoever is subscribed by then, 1.4 seconds after its port
-   opened in the middle of the cases and 2.9 at most. This is why the
-   port is tried so often.
-4. **A picture**, which takes about a quarter of a second.
+2. **A picture**, before anything else is asked. The camera takes about
+   0.2 seconds to answer any request, and what woke it does not wait.
+   If none comes within 1.5 seconds, the visit goes on without.
+3. **The serial number** has to be the one that was set up. Addresses
+   change hands: the picture of another camera is thrown away, and the
+   camera is left alone. If it is the right one, the picture is shown
+   and the wake-up is told as a motion, in this order, so that an
+   automation that starts with the motion finds the picture there.
+4. **The subscription to alarms.** The camera sends its motion alarm,
+   if it sends one, only to whoever is subscribed by then: 1.4 seconds
+   after its port opened in the middle of the cases, and 2.9 at most.
 5. **The battery.** It could be read like a setting, but what is
    stored there is often wrong. The camera is asked to report it
    instead.

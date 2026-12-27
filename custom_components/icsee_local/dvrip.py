@@ -352,9 +352,9 @@ class Session:
         if self._on_battery and (battery := battery_of(unpack(answer))):     # it is in the answer itself
             self._on_battery(battery)
 
-    async def picture(self) -> bytes | None:
+    async def picture(self, timeout: float | None = None) -> bytes | None:
         """A picture the camera takes now, as a JPEG. None when it sends something else."""
-        body = await self.ask(PICTURE, {"Name": "OPSNAP", "OPSNAP": {"Channel": 0}})
+        body = await self.ask(PICTURE, {"Name": "OPSNAP", "OPSNAP": {"Channel": 0}}, timeout=timeout)
         return body if body.startswith(b"\xff\xd8") else None
 
     async def start_video(self, stream: str) -> None:

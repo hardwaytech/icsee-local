@@ -76,13 +76,14 @@ def film(seconds=2.0, rate=12):
 class FakeCamera:
     def __init__(self, *, serial=SERIAL, user=USER, password=PASSWORD, model=MODEL, firmware=FIRMWARE, alarm="PIRAlarm",
                  alarm_after=0.05, percent=83, electable=1, answer_login=True, answer_report=True,
-                 report_in_answer=False, pictures=True,
+                 report_in_answer=False, pictures=True, answer_picture=True,
                  login_code=None, claim_code=100, video=None):
         self.serial, self.user, self.password = serial, user, password
         self.model, self.firmware = model, firmware
         self.alarm, self.alarm_after = alarm, alarm_after      # alarm=None: it does not say why it woke
         self.percent, self.electable = percent, electable
         self.answer_login, self.answer_report, self.pictures = answer_login, answer_report, pictures
+        self.answer_picture = answer_picture
         self.report_in_answer = report_in_answer               # the battery comes in the answer, not after it
         self.login_code, self.claim_code = login_code, claim_code
         self.video = film() if video is None else video
@@ -106,6 +107,12 @@ class FakeCamera:
         server, self._server = self._server, None
         if server is None:
             return
+        # Take no more connections, and let those just taken get through: asyncio's server fails on
+        # one that is half taken when it is closed.
+        for listening in server.sockets:
+            asyncio.get_running_loop().remove_reader(listening.fileno())
+        for _ in range(3):
+            await asyncio.sleep(0)
         server.close()
         for timer in self._soon:
             timer.cancel()
@@ -182,7 +189,7 @@ class FakeCamera:
             self._subscribed.append(writer)
             if self.alarm:
                 self._soon.append(asyncio.get_running_loop().call_later(self.alarm_after, self.move, self.alarm))
-        elif message == dvrip.PICTURE:
+        elif message == dvrip.PICTURE and self.answer_picture:
             self.pictures_taken += 1
             self._send(writer, message + 1, jpeg(self.pictures_taken) if self.pictures else {"Ret": 103})
         elif message == dvrip.REPORT and self.answer_report:

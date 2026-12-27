@@ -14,13 +14,14 @@ dvrip = importlib.import_module("icsee_local.dvrip")
 watcher = importlib.import_module("icsee_local.watcher")
 
 # The waits of the real thing, made short.
-QUICK = {"PROBE_TIMEOUT": 0.2, "PROBE_PAUSE": 0.02, "WAKE_GAP": 0.15, "ALARM_WAIT": 0.3, "LINGER": 0.1,
+QUICK = {"PROBE_TIMEOUT": 0.2, "PROBE_EVERY": 0.02, "WAKE_GAP": 0.15, "ALARM_WAIT": 0.3, "LINGER": 0.1,
          "FEED_LINGER": 0.1, "SAME_ALARM": 0.05}
 
 
 class WatchTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.cameras, self.watches, self.motions = [], [], []
+        self.shown = []                                # at each motion, whether its picture was there already
         for name, value in QUICK.items():
             self.change(name, value)
 
@@ -45,8 +46,11 @@ class WatchTest(unittest.IsolatedAsyncioTestCase):
         return camera
 
     def watch(self, password=PASSWORD, serial=SERIAL):
-        watch = watcher.Watch(watcher.Camera("porch", HOST, USER, password, serial), lambda: None,
-                              lambda: self.motions.append(watch.alarm))
+        def moved():
+            self.motions.append(watch.alarm)
+            self.shown.append(watch.picture is not None and watch.picture.motion)
+
+        watch = watcher.Watch(watcher.Camera("porch", HOST, USER, password, serial), lambda: None, moved)
         self.watches.append(watch)
         watch.start()
         return watch
@@ -64,6 +68,40 @@ class WatchTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.2)
         self.assertFalse(watch.awake)
         self.assertIsNone(watch.last_wake)
+
+    async def test_a_sleeping_camera_is_tried_again_as_soon_as_a_try_is_given_up(self):
+        tries = []
+
+        async def no_answer(_host, timeout):
+            tries.append(timeout)
+            await asyncio.sleep(timeout)
+
+        self.change("PROBE_TIMEOUT", 0.1)
+        self.change("PROBE_EVERY", 0.1)
+        self.change("connect", no_answer, dvrip)
+        self.watch()
+        await asyncio.sleep(1.0)
+        self.assertGreaterEqual(len(tries), 8)          # with a pause as long as a try there would be 5
+
+    async def test_the_picture_is_asked_for_right_after_the_login_and_is_there_when_the_motion_is_told(self):
+        camera = await self.camera(alarm=None)
+        watch = self.watch()
+        await camera.wake()
+        await self.until(lambda: self.motions and camera.held == 0)
+        self.assertEqual([message for message, _request in camera.asked[:4]],
+                         [dvrip.LOGIN, dvrip.PICTURE, dvrip.SYSTEM_INFO, dvrip.ALARM_SUBSCRIBE])
+        self.assertEqual((self.shown, camera.pictures_taken), ([True], 1))
+        self.assertTrue(watch.picture.data.startswith(b"\xff\xd8"))
+
+    async def test_a_picture_that_does_not_come_does_not_hold_the_motion_back(self):
+        self.change("FIRST_PICTURE", 0.1)
+        camera = await self.camera(alarm=None, answer_picture=False)
+        watch = self.watch()
+        began = asyncio.get_running_loop().time()
+        await camera.wake()
+        await self.until(lambda: self.motions)
+        self.assertLess(asyncio.get_running_loop().time() - began, 1.0)
+        self.assertEqual((self.shown, watch.picture), ([False], None))
 
     async def test_a_wake_up_with_a_motion_is_read_in_one_login_and_the_camera_let_go(self):
         camera = await self.camera()
@@ -190,7 +228,7 @@ class WatchTest(unittest.IsolatedAsyncioTestCase):
         await camera.wake()
         await self.until(lambda: watch.awake)
         await asyncio.sleep(0.1)
-        self.assertEqual((camera.logins, self.motions, watch.picture), (1, [], None))
+        self.assertEqual((camera.logins, self.motions, watch.picture), (1, [], None))      # its picture is not shown
 
     async def test_after_three_logins_that_did_not_work_there_is_a_pause(self):
         camera = await self.camera(login_code=101)

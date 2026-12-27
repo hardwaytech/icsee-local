@@ -11,7 +11,7 @@ from pytest_homeassistant.common import mock_restore_cache_with_extra_data
 
 from homeassistant.components.camera import CameraEntityFeature, async_get_image, async_get_stream_source
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import State
+from homeassistant.core import State, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .conftest import until
@@ -85,6 +85,20 @@ async def test_a_wake_up_without_an_alarm_is_a_motion_too(hass, make_camera, add
     assert state(hass, LAST_MOTION) != "unknown"
 
 
+async def test_the_picture_is_there_when_motion_turns_on(hass, porch):
+    """So an automation that starts with Motion can use the picture at once."""
+    seen = []
+
+    @callback
+    def changed(event):
+        if event.data["entity_id"] == MOTION and event.data["new_state"].state == "on":
+            seen.append(state(hass, PICTURE))
+    hass.bus.async_listen("state_changed", changed)
+    await porch.wake()
+    await until(hass, lambda: seen)
+    assert seen[0] not in ("unknown", "unavailable")
+
+
 async def test_motion_turns_off_by_itself(hass, porch, monkeypatch):
     from custom_components.icsee_local import binary_sensor
     monkeypatch.setattr(binary_sensor, "MOTION_LASTS", 0.2)
@@ -135,7 +149,7 @@ async def test_keep_awake_turns_itself_off_after_the_limit(hass, porch, monkeypa
     await porch.wake()
     await until(hass, lambda: porch.watch._hold)
     await until(hass, lambda: state(hass, KEEP_AWAKE) == "off")
-    assert porch.held == 0
+    await until(hass, lambda: porch.held == 0)              # the stand-in notices a moment later
 
 
 # ------------------------------------------------------------------ video and pictures

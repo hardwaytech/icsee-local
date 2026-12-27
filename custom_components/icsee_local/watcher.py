@@ -2,17 +2,20 @@
 
 A solar camera sleeps almost all the time. Its own motion sensor (PIR) wakes it, it stays awake
 for about 12 seconds, and only then does its port answer: that a port opened is the first sign
-that something happened. So the port is tried about once a second, which a sleeping camera does
-not notice, and when it opens there is one short visit (Watch._visit):
+that something happened. So the port is tried twice a second, which a sleeping camera does not
+notice, and when it opens there is one short visit (Watch._visit):
 
-    1. one login, and the camera's serial number has to be the one that is set up. Then the
-       wake-up is told as a motion: a camera that was watched for two weeks sent an alarm in only
+    1. one login, and a picture at once, before anything else is asked: the camera takes about 0.2 s
+       to answer any request, and what woke it does not wait
+    2. the camera's serial number has to be the one that is set up, or the picture is thrown away.
+       Then the picture is shown and the wake-up is told as a motion, in this order, so that an
+       automation that starts with the motion finds the picture there. A wake-up is a motion: a camera that was watched for two weeks sent an alarm in only
        one wake-up out of five, although it is its motion sensor that wakes it. The iCSee app wakes
        a camera too, and nothing the camera says tells the two apart
-    2. a subscription to its alarms. The camera sends its motion alarm, if it does, 1.4 s after the
+    3. a subscription to its alarms. The camera sends its motion alarm, if it does, 1.4 s after the
        port opened in the middle, 2.9 s at most, and only to whoever is subscribed by then
-    3. a picture, and its battery
-    4. the connection is closed 3 s after the port opened, or 2 s after a motion
+    4. its battery
+    5. the connection is closed 3 s after the port opened, or 2 s after a motion
 
 A connection keeps a camera awake and uses up its battery, so none is held for longer than that,
 unless someone wants the camera awake: "Keep awake" is on, or somebody is looking at its video.
@@ -40,7 +43,8 @@ from .video import Feed, Viewer
 _LOGGER = logging.getLogger(__name__)
 
 PROBE_TIMEOUT = 0.5       # how long a try waits for the port; an awake camera answers in a few hundredths
-PROBE_PAUSE = 0.5         # between two tries
+PROBE_EVERY = 0.5         # from the start of a try to the start of the next
+FIRST_PICTURE = 1.5       # how long the picture of a wake-up may hold up the news of the motion
 WAKE_GAP = 5.0            # a single try fails now and then during a wake-up: asleep is this long without an answer
 ALARM_WAIT = 3.0          # how long after the port opened a visit waits for the motion alarm
 LINGER = 2.0              # how long after a motion, so that an automation can still turn "Keep awake" on
@@ -98,10 +102,12 @@ async def meet(host: str, user: str, password: str, wait: float) -> Met:
     Raises NeverWoke, LoginRefused, or ProtocolError."""
     now = asyncio.get_running_loop().time
     end = now() + wait
+    began = now()
     while (opened := await dvrip.connect(host, PROBE_TIMEOUT)) is None:
         if now() >= end:
             raise NeverWoke("it did not wake")
-        await asyncio.sleep(PROBE_PAUSE)
+        await asyncio.sleep(max(0.0, began + PROBE_EVERY - now()))
+        began = now()
     woke = datetime.now(UTC)
     told: asyncio.Future[Battery] = asyncio.get_running_loop().create_future()
     session = Session(*opened, on_battery=lambda battery: None if told.done() else told.set_result(battery))
@@ -206,11 +212,12 @@ class Watch:
     async def _run(self) -> None:
         loop = asyncio.get_running_loop()
         while True:
+            began = loop.time()
             try:
                 await self._look(loop)
             except (ProtocolError, OSError) as error:
                 _LOGGER.debug("Camera %s: %s", self.camera.name, error)
-            await asyncio.sleep(PROBE_PAUSE)
+            await asyncio.sleep(max(0.0, began + PROBE_EVERY - loop.time()))
 
     async def _look(self, loop: asyncio.AbstractEventLoop) -> None:
         """One try of the port, and what follows from it."""
@@ -270,11 +277,15 @@ class Watch:
 
     # ------------------------------------------------------------ a visit
 
-    async def _enter(self, opened: tuple, **handlers) -> Session:
-        """Log in over a connection just opened, once, and make sure it is the right camera."""
+    async def _enter(self, opened: tuple, woke_at: float | None = None, **handlers) -> Session:
+        """Log in over a connection just opened, once, and make sure it is the right camera.
+        `woke_at`: it just woke, so there was a motion, which is told here with a picture."""
+        picture = None
         session = Session(*opened, on_alarm=self._alarm, on_battery=self._told_battery, **handlers)
         try:
             await session.login(self.camera.user, self.camera.password)
+            if woke_at is not None:
+                picture = await self._first_picture(session)
             about = await session.about()
             if self.camera.serial and about.serial != self.camera.serial:
                 self.problem = OTHER_CAMERA
@@ -282,6 +293,12 @@ class Watch:
                                 "address is changed with Reconfigure", self.camera.name, self.camera.host)
                 self._on_change()
                 raise ProtocolError("another camera answers at its address")
+            if woke_at is not None:
+                self._woken = woke_at
+                if picture:
+                    self.picture = picture
+                    self._on_change()
+                self._motion(WAKE_UP)
             await session.subscribe()
         except LoginRefused as error:
             self.problem = REFUSED
@@ -308,12 +325,10 @@ class Watch:
 
     async def _visit(self, opened: tuple, opened_at: float, woke: bool) -> None:
         loop = asyncio.get_running_loop()
-        session = self._visiting = await self._enter(opened)
+        session = self._visiting = await self._enter(opened, opened_at if woke else None)
         try:
-            if woke:                                         # only now is it known to be the right camera
-                self._woken = opened_at
-                self._motion(WAKE_UP)
-            await self._take(session)
+            if not woke:
+                await self._take(session)
             with contextlib.suppress(ProtocolError):         # a camera that does not know the request
                 await session.report_battery()
             while session.alive:
@@ -364,6 +379,15 @@ class Watch:
         """A connection there is anyway."""
         return next((session for session in (self._hold, self._visiting, *(s for _f, s in self._feeds.values()))
                      if session is not None and session.alive), None)
+
+    async def _first_picture(self, session: Session) -> Picture | None:
+        """The picture of a wake-up. It is not kept here: whose picture it is, is not known yet."""
+        try:
+            data = await session.picture(FIRST_PICTURE)
+        except ProtocolError as error:
+            _LOGGER.debug("Camera %s sent no picture when it woke: %s", self.camera.name, error)
+            return None
+        return Picture(data, datetime.now(UTC), True) if data else None
 
     async def _take(self, session: Session) -> None:
         """Have the camera take a picture, and keep it."""

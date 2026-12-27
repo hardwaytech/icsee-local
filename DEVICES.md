@@ -19,7 +19,7 @@ A solar camera with a battery, made by XiongMai (`XM530V200`), firmware
 |---|---|
 | Port 34567 | Answers only while the camera is awake |
 | Motion alarm | `PIRAlarm`, in about one wake-up out of five, 1.4 s after the port opened in the middle, 2.9 s at most |
-| Picture on request | JPEG, 18 to 27 KB, in about 0.25 s |
+| Picture on request | JPEG, 18 to 31 KB, in 0.2 to 0.45 s. Asked for right after the login, it was there 0.2 and 0.46 s after the port opened |
 | Battery | Percent and charging, reported on request; 15 % when it does not know |
 | Low video | H.265, 800x448, 12 pictures a second |
 | High video | H.265, 2560x1440, 12 pictures a second |
@@ -46,8 +46,9 @@ of a motion.
 **The integration itself on a real camera**, version 0.1.1 in Home
 Assistant 2026.11.0, over seven wake-ups: adding the camera, **Awake**,
 **Picture**, **Battery**, **Charging** and **Keep awake**. The camera
-reported no motion in any of the six after it was added. Since then a wake-up counts as
-one, which was not tried on a real camera yet.
+reported no motion in any of the six after it was added. Since 0.1.2 a
+wake-up counts as one: **Motion** then turned on at six wake-ups out of
+six, 0.5 to 1.1 seconds after the camera was noticed.
 
 **With the recorded video of a real camera**, replayed by a simulated
 one: both streams through the integration's video server, read by
