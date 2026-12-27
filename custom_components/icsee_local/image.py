@@ -2,7 +2,7 @@
 
 One is taken at every wake-up, about a quarter of a second after the camera's port opened, and
 another when the camera tells a motion. The state is the time it was taken. `motion` is true for a
-picture taken at a motion.
+picture taken at a motion, a wake-up included.
 
 The picture is kept in memory: after a Home Assistant restart the entity is unknown until the camera
 wakes again. `image.snapshot` saves it to a file.

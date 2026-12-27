@@ -109,6 +109,9 @@ class About:
     firmware: str | None = None
 
 
+UNKNOWN_PERCENT = 15       # what a camera says when it does not know (see battery_of)
+
+
 @dataclass(frozen=True)
 class Battery:
     percent: int
@@ -119,14 +122,16 @@ def battery_of(data: dict) -> Battery | None:
     """The battery in a report, or None when the camera itself does not know it.
 
     `electable` is 0 (not charging), 1 (charging), 2 (full) or 3 (unknown). With 3 the other
-    values are not to be trusted: the camera that sends it says 15 % one minute and 100 % the next."""
+    values are not to be trusted: the camera that sends it says 15 % one minute and 100 % the next.
+    It says that 15 % with other values of `electable` too, so 15 is never believed. A battery that
+    really has 15 % shows what was read before, until it has 14 or 16."""
     told = data.get(BATTERY)
     if not isinstance(told, dict):
         return None
     percent, charging = told.get("percent"), told.get("electable")
     if charging not in (0, 1, 2) or isinstance(percent, bool) or not isinstance(percent, (int, float)):
         return None
-    return Battery(int(percent), charging == 1) if 0 <= percent <= 100 else None
+    return Battery(int(percent), charging == 1) if 0 <= percent <= 100 and percent != UNKNOWN_PERCENT else None
 
 
 # ---------------------------------------------------------------- video

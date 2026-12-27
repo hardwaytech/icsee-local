@@ -64,7 +64,7 @@ async def test_a_camera_that_was_never_awake_knows_nothing_yet(hass, porch):
 
 async def test_a_wake_up_with_a_motion(hass, porch):
     await porch.wake()
-    await until(hass, lambda: porch.watch.battery and porch.watch.picture and porch.watch.picture.motion)
+    await until(hass, lambda: porch.watch.battery and porch.watch.picture)
     assert (state(hass, AWAKE), state(hass, MOTION), state(hass, CHARGING), state(hass, BATTERY)) == (
         "on", "on", "on", "83")
     assert "unknown" not in {state(hass, LAST_MOTION), state(hass, LAST_WAKE), state(hass, PICTURE)}
@@ -75,13 +75,14 @@ async def test_a_wake_up_with_a_motion(hass, porch):
     assert (state(hass, MOTION), state(hass, BATTERY)) == ("on", "83")          # for a minute; as last read
 
 
-async def test_a_wake_up_without_a_motion(hass, make_camera, add_entry, start):
+async def test_a_wake_up_without_an_alarm_is_a_motion_too(hass, make_camera, add_entry, start):
     camera = await make_camera(alarm=None)
     add_entry()
     await start()
     await camera.wake()
     await until(hass, lambda: state(hass, PICTURE) != "unknown" and camera.held == 0)
-    assert (state(hass, AWAKE), state(hass, MOTION), state(hass, LAST_MOTION)) == ("on", "off", "unknown")
+    assert (state(hass, AWAKE), state(hass, MOTION)) == ("on", "on")
+    assert state(hass, LAST_MOTION) != "unknown"
 
 
 async def test_motion_turns_off_by_itself(hass, porch, monkeypatch):

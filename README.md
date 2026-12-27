@@ -8,13 +8,13 @@ the cloud.
 
 These cameras sleep almost all the time and answer nothing while they
 do. When something moves in front of one, it wakes for a few seconds.
-ICSee Local notices that within about a second, asks the camera why it
-woke, takes a picture and reads the battery, and lets it sleep again.
+ICSee Local notices that within about a second, takes a picture and
+reads the battery, and lets it sleep again.
 
 For each camera you add, you get:
 
-- **Motion**: on when the camera reports that something moved.
-- **Awake**: on while the camera is awake, whatever woke it.
+- **Motion**: on when something moved, which is what wakes the camera.
+- **Awake**: on while the camera is awake.
 - **Picture**: the last picture the camera took.
 - **Low and High**: its two live video streams, while it is awake.
 - **Keep awake**: a switch that keeps the camera awake once it woke,
@@ -37,9 +37,9 @@ makers of iCSee or of the cameras.
 
 ## Status
 
-This is a first version. The protocol was tried on one camera model.
-The integration as a whole is tested inside Home Assistant against a
-simulated camera, and has not run with a real one yet. What was tried
+This is a first version. It was tried on one camera model: adding the
+camera, its wake-ups, pictures and battery work there. The rest is
+tested inside Home Assistant against a simulated camera. What was tried
 on what is in [DEVICES.md](DEVICES.md).
 
 | Model | Motion | Picture | Battery | Low video | High video |
@@ -132,11 +132,11 @@ device named "Camera Porch":
 | **Low** | `camera.camera_porch_low` | The smaller video stream |
 | **High** | `camera.camera_porch_high` | The full-size video stream |
 | **Picture** | `image.camera_porch_picture` | The last picture the camera took |
-| **Motion** | `binary_sensor.camera_porch_motion` | On when the camera reports a motion, and for a minute after |
+| **Motion** | `binary_sensor.camera_porch_motion` | On when the camera wakes or reports a motion, and for a minute after |
 | **Awake** | `binary_sensor.camera_porch_awake` | On while the camera is awake |
 | **Charging** | `binary_sensor.camera_porch_charging` | On while the sun charges the battery |
 | **Battery** | `sensor.camera_porch_battery` | In percent, as of the last wake-up |
-| **Last motion** | `sensor.camera_porch_last_motion` | When the camera last reported a motion |
+| **Last motion** | `sensor.camera_porch_last_motion` | When something last moved |
 | **Last wake-up** | `sensor.camera_porch_last_wake_up` | When it last woke |
 | **IP** | `sensor.camera_porch_ip` | The address it was set up with |
 | **Keep awake** | `switch.camera_porch_keep_awake` | Keeps the camera awake once it woke |
@@ -149,15 +149,15 @@ Each one in detail, with example automations, is in
 
 ### Motion or Awake?
 
-**Motion** is the camera's own word that something moved. **Awake** is
-any wake-up. They are not the same: on the camera that was watched for
-two weeks, only about one wake-up in six came with a report of a
-motion. Why it wakes the other times is not known; the iCSee app and
-the maker's service can be a reason, and so can a motion it did not
-report.
+Use **Motion** in your automations. It turns on when the camera wakes,
+because the camera's own motion sensor is what wakes it, and stays on
+for a minute after the last motion. **Awake** only says whether the
+camera can be reached now.
 
-Use **Motion** where a false alarm is worse than a missed one, and
-**Awake** where it is the other way round.
+**Opening the camera in the iCSee app turns Motion on too.** That also
+wakes it, and the camera does not say which of the two it was. It can
+send a report of a motion, but on the camera that was watched for two
+weeks only about one wake-up in five came with one.
 
 ## Looking at the video
 
@@ -189,7 +189,8 @@ video for them.
 | **Awake** never turns on | The camera has another address than the one it was set up with, or its port is not reachable | Compare the **IP** sensor with your router, then Reconfigure |
 | **Awake** has the attribute `problem: login_refused` | The camera's password was changed | Home Assistant asks for the new one under **Settings > Devices & services** |
 | **Awake** has `problem: other_camera` | Another camera has the address now. It was left alone | Reserve the address in your router, or Reconfigure with the right one |
-| **Battery** does not change | It is read at a wake-up, and only when the camera itself knows it | Wait for the next wake-up |
+| **Battery** does not change | It is read at a wake-up, and only when the camera itself knows it. At exactly 15 % it is not believed: that is what the camera says when it does not know | Wait for the next wake-up |
+| **Motion** turns on and nobody was there | The iCSee app opened the camera, or its motion sensor saw something warm, such as an animal | Lower the sensitivity of the motion sensor in the iCSee app, if your camera has that setting |
 | **Low** and **High** show a still picture | The camera is asleep | See [Looking at the video](#looking-at-the-video) |
 | The video of a camera that is awake does not start | The browser cannot play H.265, or the player was open before the camera woke | Close the player and open it again; try another browser |
 | **Picture** is unknown after a restart | The picture is kept in memory | It is back at the next wake-up |

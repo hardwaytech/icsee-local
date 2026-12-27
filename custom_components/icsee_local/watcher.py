@@ -5,9 +5,12 @@ for about 12 seconds, and only then does its port answer: that a port opened is 
 that something happened. So the port is tried about once a second, which a sleeping camera does
 not notice, and when it opens there is one short visit (Watch._visit):
 
-    1. one login, and the camera's serial number has to be the one that is set up
-    2. a subscription to its alarms. The camera sends its motion alarm 1.4 s after the port opened
-       in the middle, 2.9 s at most, and only to whoever is subscribed by then
+    1. one login, and the camera's serial number has to be the one that is set up. Then the
+       wake-up is told as a motion: a camera that was watched for two weeks sent an alarm in only
+       one wake-up out of five, although it is its motion sensor that wakes it. The iCSee app wakes
+       a camera too, and nothing the camera says tells the two apart
+    2. a subscription to its alarms. The camera sends its motion alarm, if it does, 1.4 s after the
+       port opened in the middle, 2.9 s at most, and only to whoever is subscribed by then
     3. a picture, and its battery
     4. the connection is closed 3 s after the port opened, or 2 s after a motion
 
@@ -48,6 +51,7 @@ FRESH = 0.4               # a picture younger than this is not taken again
 MAX_FAILURES = 3          # logins in a row that did not work, without being refused...
 FAILURE_PAUSE = 3600.0    # ...and how long no other is tried
 
+WAKE_UP = "wake-up"        # what a motion is called that is known from the wake-up alone
 MOTION_ALARMS = frozenset({"PIRAlarm", "HumanDetect", "appEventHumanDetectAlarm", "MotionDetect", "VideoMotion"})
 
 REFUSED = "login_refused"
@@ -73,7 +77,7 @@ def fingerprint(user: str, password: str) -> str:
 class Picture:
     data: bytes = field(repr=False)
     taken: datetime
-    motion: bool               # whether the camera had told a motion in the 5 s before
+    motion: bool               # whether there was a motion in the 5 s before
 
 
 class NeverWoke(ProtocolError):
@@ -119,7 +123,7 @@ class Watch:
     """One camera, from start() to stop().
 
     on_change()   something below changed
-    on_motion()   the camera told a motion
+    on_motion()   something moved: the camera woke, or told a motion while it was awake
     """
 
     def __init__(self, camera: Camera, on_change: Callable[[], None], on_motion: Callable[[], None]) -> None:
@@ -134,10 +138,12 @@ class Watch:
         self.picture: Picture | None = None
         self.last_wake: datetime | None = None
         self.last_motion: datetime | None = None
-        self.alarm: str | None = None                 # what the camera called the last motion
+        self.alarm: str | None = None                 # what the camera called the last motion, or WAKE_UP
         self.resting = False                          # it was held for HOLD_LIMIT: left alone until it has slept
         self._seen = 0.0                              # when the camera last answered, by the loop's clock
-        self._moved = float("-inf")                   # when it last told a motion
+        self._moved = float("-inf")                   # when there last was a motion
+        self._alarmed = float("-inf")                 # when it last told one itself
+        self._woken = float("-inf")                   # when the wake-up began that was told as a motion
         self._held_since: float | None = None
         self._lookers = 0                             # who looks at its still pictures as they come
         self._visiting: Session | None = None         # the connection of the visit there is now
@@ -236,7 +242,7 @@ class Watch:
             self.awake, self.last_wake = True, datetime.now(UTC)
             self._on_change()
         if (woke or self._wanted()) and self._may_log_in():
-            await self._visit(opened, now)
+            await self._visit(opened, now, woke)
         else:
             opened[1].close()
 
@@ -300,10 +306,13 @@ class Watch:
             self._on_change()
         return session
 
-    async def _visit(self, opened: tuple, opened_at: float) -> None:
+    async def _visit(self, opened: tuple, opened_at: float, woke: bool) -> None:
         loop = asyncio.get_running_loop()
         session = self._visiting = await self._enter(opened)
         try:
+            if woke:                                         # only now is it known to be the right camera
+                self._woken = opened_at
+                self._motion(WAKE_UP)
             await self._take(session)
             with contextlib.suppress(ProtocolError):         # a camera that does not know the request
                 await session.report_battery()
@@ -324,16 +333,23 @@ class Watch:
         else:
             await session.close()
 
+    def _motion(self, what: str) -> None:
+        self._moved, self.last_motion, self.alarm = asyncio.get_running_loop().time(), datetime.now(UTC), what
+        self._on_motion()
+        self._on_change()
+
     def _alarm(self, event: str) -> None:
         now = asyncio.get_running_loop().time()
         if event not in MOTION_ALARMS:
             _LOGGER.debug("Camera %s told an alarm that is no motion: %s", self.camera.name, event)
             return
-        if now - self._moved < SAME_ALARM:
+        if now - self._alarmed < SAME_ALARM:
             return
-        self._moved, self.last_motion, self.alarm = now, datetime.now(UTC), event
-        self._on_motion()
-        self._on_change()
+        self._alarmed = now
+        if now - self._woken < ALARM_WAIT:           # about the motion that woke it, which was told already
+            self._moved, self.alarm = now, event
+        else:
+            self._motion(event)
         if session := self._session():
             self._soon(self._take(session))
 

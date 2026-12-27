@@ -2,7 +2,7 @@
 
 DOMAIN = "icsee_local"
 SIGNAL = "icsee_local_changed_{}"     # dispatched, per camera key, when what is known of the camera changed
-SIGNAL_MOTION = "icsee_local_motion_{}"    # dispatched, per camera key, when the camera told a motion
+SIGNAL_MOTION = "icsee_local_motion_{}"    # dispatched, per camera key, when something moved
 
 # An entry's data. The serial number is the one the camera gave when it was added.
 CONF_HOST = "host"
@@ -12,8 +12,8 @@ CONF_SERIAL = "serial"
 
 DEFAULT_USER = "admin"
 
-# The motion sensor stays on this long after the camera's last motion alarm. The camera says that a
-# motion began and then goes back to sleep: it never says that the motion ended.
+# The motion sensor stays on this long after the last motion. The camera wakes at a motion and then
+# goes back to sleep: it never says that the motion ended.
 MOTION_LASTS = 60.0
 
 

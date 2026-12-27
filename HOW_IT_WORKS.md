@@ -22,7 +22,8 @@ Home Assistant ──► camera, TCP port 34567, about once a second
    ├── no answer: it sleeps
    │
    └── it answers: it woke ──► Awake
-         one login, a picture, the battery, a wait for its alarm ──► Motion
+         one login ──► Motion
+         a picture, the battery, a wait for its alarm
          then the connection is closed, and the camera sleeps again
 ```
 
@@ -39,7 +40,10 @@ A solar camera has a small motion sensor (PIR) that stays on while the
 rest of it sleeps. A motion wakes the camera, it stays awake for about
 12 seconds, and only then does its port answer. So a port that opens
 is the first sign that something happened, and for most wake-ups the
-only one.
+only one: the camera that was watched for two weeks sent a motion alarm
+in 114 of 601 visits. This is why a wake-up is taken as a motion. The
+iCSee app wakes a camera too, and nothing the camera says tells the two
+apart.
 
 `watcher.py` tries the port of each camera, waits half a second for an
 answer, pauses for half a second and tries again. A sleeping camera
@@ -56,9 +60,10 @@ One wake-up is one visit, with one login:
 1. **The login.** A login the camera refuses is never sent again: see
    [The camera's password](#the-cameras-password).
 2. **The serial number** has to be the one that was set up. Addresses
-   change hands, and another camera is left alone.
-3. **The subscription to alarms.** The camera sends its motion alarm
-   only to whoever is subscribed by then, 1.4 seconds after its port
+   change hands, and another camera is left alone. If it is the right
+   one, the wake-up is told as a motion.
+3. **The subscription to alarms.** The camera sends its motion alarm,
+   if it sends one, only to whoever is subscribed by then, 1.4 seconds after its port
    opened in the middle of the cases and 2.9 at most. This is why the
    port is tried so often.
 4. **A picture**, which takes about a quarter of a second.
@@ -66,7 +71,9 @@ One wake-up is one visit, with one login:
    stored there is often wrong. The camera is asked to report it
    instead.
 6. **The wait for the alarm**, until 3 seconds after the port opened,
-   or 2 seconds after a motion. Then the connection is closed.
+   or 2 seconds after the alarm. An alarm in that time is about the
+   motion that was told already, and only brings another picture. Then
+   the connection is closed.
 
 If three logins in a row fail without being refused, the next is tried
 an hour later.
@@ -176,7 +183,9 @@ messages that are used. What was learned from a real camera
   The upper three hold something else on the smaller stream.
 - **The battery report** comes as message 2024, right after the answer
   to the request (1611). `electable` in it is 0 for not charging, 1
-  for charging, 2 for full and 3 for unknown.
+  for charging, 2 for full and 3 for unknown. With 3 the percentage is
+  not a real one, often 15, and the same 15 was seen with 0 as well: a
+  minute later the camera said 77. So 15 is never believed.
 - **A picture can be taken while a video runs**, over the same
   connection.
 - **A key picture comes every 2 seconds** in both streams.

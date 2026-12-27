@@ -30,10 +30,15 @@ Local**, and the entry has one device.
 
 A `binary_sensor` with device class `motion`.
 
-- **On** when the camera reports a motion. It does so 1.4 seconds
-  after it woke in the middle of the cases, and 2.9 at most.
-- **Off** one minute after the last report. The camera never says that
+- **On** when the camera wakes: its motion sensor is what wakes it. The
+  iCSee app wakes it too, and the camera does not say which it was.
+- **On** as well when the camera reports a motion while it is awake.
+  Not every motion is reported, so one that happens while **Keep
+  awake** holds the camera can be missed.
+- **Off** one minute after the last motion. The camera never says that
   a motion ended.
+- It does not turn on while the camera is not logged in to: see
+  `problem` under [Awake](#awake).
 
 ### Awake
 
@@ -51,7 +56,7 @@ state is the time it was taken.
 
 | Attribute | |
 |---|---|
-| `motion` | `true` if it was taken at a motion |
+| `motion` | `true` if it was taken at a motion, a wake-up included |
 
 - One is taken at every wake-up, and another when a motion is
   reported.
@@ -83,7 +88,10 @@ A `sensor` in percent, and a `binary_sensor`. Both are what the camera
 reported at its last wake-up, and keep their value over a restart.
 
 A camera can say that it does not know its battery. Such a report is
-ignored: the percentage in it is not a real one.
+ignored: the percentage in it is not a real one. The camera that was
+tried then says 15 %, now and then without saying that it does not
+know. So 15 % is never shown: at that charge, the value before stays
+until the camera says another one.
 
 ### Last motion, Last wake-up and IP
 
@@ -95,13 +103,13 @@ address is the one the camera was set up with.
 | Seconds after the camera woke | |
 |---|---|
 | 0 to 1 | Home Assistant notices: **Awake** and **Last wake-up** |
-| right after | One login, then the first **Picture**, **Battery** and **Charging** |
-| about 1.4 | If the camera reports a motion: **Motion**, **Last motion** and a second **Picture** |
+| right after | One login, then **Motion** and **Last motion**, the first **Picture**, **Battery** and **Charging** |
+| about 1.4 | If the camera reports the motion as well: a second **Picture** |
 | about 3 | Home Assistant hangs up, unless **Keep awake** is on or someone looks at the video |
 
-After a motion the connection is held for 2 more seconds, so that an
-automation that starts with **Motion** can still turn **Keep awake**
-on. The camera goes back to sleep soon after the last connection is
+An automation that starts with **Motion** has those seconds to turn
+**Keep awake** on. After a report of a motion the connection is held
+for 2 more seconds. The camera goes back to sleep soon after the last connection is
 closed: in the two cases that were measured, at once and after 1.6
 seconds.
 

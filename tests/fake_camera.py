@@ -80,7 +80,7 @@ class FakeCamera:
                  login_code=None, claim_code=100, video=None):
         self.serial, self.user, self.password = serial, user, password
         self.model, self.firmware = model, firmware
-        self.alarm, self.alarm_after = alarm, alarm_after      # alarm=None: it wakes without a motion
+        self.alarm, self.alarm_after = alarm, alarm_after      # alarm=None: it does not say why it woke
         self.percent, self.electable = percent, electable
         self.answer_login, self.answer_report, self.pictures = answer_login, answer_report, pictures
         self.report_in_answer = report_in_answer               # the battery comes in the answer, not after it

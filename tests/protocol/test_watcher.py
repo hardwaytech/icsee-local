@@ -71,7 +71,8 @@ class WatchTest(unittest.IsolatedAsyncioTestCase):
         await camera.wake()
         await self.until(lambda: self.motions and watch.battery and watch.picture)
         await self.until(lambda: camera.held == 0)
-        self.assertEqual(self.motions, ["PIRAlarm"])
+        self.assertEqual(self.motions, [watcher.WAKE_UP])       # told once: the alarm is about the same motion
+        self.assertEqual(watch.alarm, "PIRAlarm")
         self.assertTrue(watch.awake)
         self.assertEqual((watch.battery.percent, watch.battery.charging), (83, True))
         self.assertEqual((watch.about.serial, watch.about.model, watch.about.firmware), (SERIAL, MODEL, FIRMWARE))
@@ -80,20 +81,34 @@ class WatchTest(unittest.IsolatedAsyncioTestCase):
         await camera.sleep()
         await self.until(lambda: not watch.awake)
 
-    async def test_a_wake_up_without_an_alarm_is_no_motion(self):
+    async def test_a_wake_up_is_a_motion_although_the_camera_sends_no_alarm(self):
         camera = await self.camera(alarm=None)
         watch = self.watch()
         await camera.wake()
         await self.until(lambda: watch.picture and camera.held == 0)
-        self.assertEqual((self.motions, watch.last_motion), ([], None))
-        self.assertIsNotNone(watch.last_wake)
+        self.assertEqual((self.motions, watch.alarm), ([watcher.WAKE_UP], watcher.WAKE_UP))
+        self.assertIsNotNone(watch.last_motion)
+        self.assertTrue(watch.picture.motion)
+        self.assertEqual(camera.pictures_taken, 1)
 
     async def test_an_alarm_that_is_no_motion_is_not_told_as_one(self):
-        camera = await self.camera(alarm="StorageLowSpace")
+        camera = await self.camera(alarm=None)
+        watch = self.watch()
+        watch.set_keep_awake(True)
+        await camera.wake()
+        await self.until(lambda: watch._hold)
+        camera.move("StorageLowSpace")
+        await asyncio.sleep(0.1)
+        self.assertEqual(self.motions, [watcher.WAKE_UP])
+
+    async def test_a_camera_that_is_already_awake_and_wanted_did_not_move_again(self):
+        camera = await self.camera(alarm=None)
         watch = self.watch()
         await camera.wake()
         await self.until(lambda: watch.picture and camera.held == 0)
-        self.assertEqual(self.motions, [])
+        watch.set_keep_awake(True)
+        await self.until(lambda: watch._hold)
+        self.assertEqual((camera.logins, self.motions), (2, [watcher.WAKE_UP]))
 
     async def test_every_wake_up_is_a_visit_of_its_own(self):
         camera = await self.camera()
@@ -109,7 +124,7 @@ class WatchTest(unittest.IsolatedAsyncioTestCase):
         camera = await self.camera(alarm_after=0.1)
         watch = self.watch()
         await camera.wake()
-        await self.until(lambda: watch.picture and watch.picture.motion)
+        await self.until(lambda: watch.alarm == "PIRAlarm" and camera.held == 0)
         self.assertEqual(camera.pictures_taken, 2)
 
     async def test_a_battery_the_camera_does_not_know_is_not_believed(self):
@@ -118,6 +133,18 @@ class WatchTest(unittest.IsolatedAsyncioTestCase):
         await camera.wake()
         await self.until(lambda: watch.picture and camera.held == 0)
         self.assertIsNone(watch.battery)
+
+    async def test_the_15_percent_a_camera_says_when_it_does_not_know_is_not_believed(self):
+        camera = await self.camera(percent=77)
+        watch = self.watch()
+        await camera.wake()
+        await self.until(lambda: watch.battery and camera.held == 0)
+        await camera.sleep()
+        await self.until(lambda: not watch.awake)
+        camera.percent, camera.electable = 15, 0
+        await camera.wake()
+        await self.until(lambda: camera.pictures_taken >= 3 and camera.held == 0)
+        self.assertEqual((watch.battery.percent, watch.battery.charging), (77, True))
 
     async def test_a_battery_told_in_the_answer_itself_is_read_too(self):
         camera = await self.camera(report_in_answer=True, percent=64, electable=2)
@@ -206,7 +233,7 @@ class WatchTest(unittest.IsolatedAsyncioTestCase):
         await camera.wake()
         await self.until(lambda: watch._hold)
         camera.move("HumanDetect")
-        await self.until(lambda: self.motions == ["HumanDetect"])
+        await self.until(lambda: self.motions == [watcher.WAKE_UP, "HumanDetect"])
 
     async def test_one_alarm_told_twice_in_a_row_is_one_motion(self):
         self.change("SAME_ALARM", 0.2)
@@ -217,11 +244,11 @@ class WatchTest(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda: watch._hold)
         camera.move()
         camera.move()
-        await self.until(lambda: self.motions)
-        await asyncio.sleep(0.25)
-        self.assertEqual(self.motions, ["PIRAlarm"])
-        camera.move()
         await self.until(lambda: len(self.motions) == 2)
+        await asyncio.sleep(0.25)
+        self.assertEqual(self.motions, [watcher.WAKE_UP, "PIRAlarm"])
+        camera.move()
+        await self.until(lambda: len(self.motions) == 3)
 
     async def test_a_camera_is_let_go_after_the_limit_and_left_alone_until_it_slept(self):
         self.change("HOLD_LIMIT", 0.3)
