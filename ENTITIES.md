@@ -84,8 +84,21 @@ wake-up on, or from now if it is awake.
 
 ### Battery and Charging
 
-A `sensor` in percent, and a `binary_sensor`. Both are what the camera
-reported at its last wake-up, and keep their value over a restart.
+A `sensor` in percent, and a `binary_sensor`. The camera reports both at
+each wake-up, and they keep their value over a restart.
+
+**Charging** is what the camera last reported. **Battery** waits until
+the readings are steady, because the camera that was tried is now and
+then far off at a single wake-up:
+
+- A new number is shown once a second wake-up agrees with it, to within
+  3 %. So the battery of a new camera is unknown until its second
+  wake-up.
+- A single reading that is far off is never shown.
+- A battery that runs down or charges fast is followed one wake-up
+  behind, although no two readings agree.
+- A change by 1 % is shown when three wake-ups in a row say it, so the
+  number does not go back and forth.
 
 A camera can say that it does not know its battery. Such a report is
 ignored: the percentage in it is not a real one. The camera that was

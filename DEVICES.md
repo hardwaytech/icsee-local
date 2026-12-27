@@ -20,7 +20,7 @@ A solar camera with a battery, made by XiongMai (`XM530V200`), firmware
 | Port 34567 | Answers only while the camera is awake |
 | Motion alarm | `PIRAlarm`, in about one wake-up out of five, 1.4 s after the port opened in the middle, 2.9 s at most |
 | Picture on request | JPEG, 18 to 31 KB, in 0.2 to 0.45 s. Asked for right after the login, it was there 0.2 and 0.46 s after the port opened |
-| Battery | Percent and charging, reported on request; 15 % when it does not know |
+| Battery | Percent and charging, reported on request; 15 % when it does not know, and once 51 % between two readings of 74 % |
 | Low video | H.265, 800x448, 12 pictures a second |
 | High video | H.265, 2560x1440, 12 pictures a second |
 | Sound | G.711 A-law, 8 kHz |

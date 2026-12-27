@@ -1,6 +1,7 @@
 """Four sensors on each camera's device.
 
-Battery        in percent, as the camera reported it the last time it was awake and knew it
+Battery        in percent, as the camera reported it when it was awake and knew it. A new number is
+               shown once a second wake-up confirms it (Steady in watcher.py)
 Last motion    when the camera last told a motion
 Last wake-up   when it last woke, whatever woke it
 IP             the address it was set up with
@@ -35,7 +36,7 @@ SENSORS = (
     Description(key="battery", name="Battery", device_class=SensorDeviceClass.BATTERY,
                 native_unit_of_measurement=PERCENTAGE, state_class=SensorStateClass.MEASUREMENT,
                 entity_category=EntityCategory.DIAGNOSTIC,
-                value=lambda watch: watch.battery.percent if watch.battery else None),
+                value=lambda watch: watch.percent),
     Description(key="last_motion", name="Last motion", device_class=SensorDeviceClass.TIMESTAMP,
                 value=lambda watch: watch.last_motion),
     Description(key="last_wake", name="Last wake-up", device_class=SensorDeviceClass.TIMESTAMP,

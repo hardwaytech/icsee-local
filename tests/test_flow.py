@@ -90,7 +90,8 @@ async def test_a_camera_is_added_once_it_woke_with_one_login(hass, camera):
     device, = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
     assert (device.model, device.sw_version, device.serial_number) == (MODEL, FIRMWARE, SERIAL)
     # What the dialog learned is there at once: the camera may sleep for hours after it.
-    assert hass.states.get("sensor.camera_solar_test_battery").state == "83"
+    assert hass.states.get("binary_sensor.camera_solar_test_charging").state == "on"
+    assert hass.states.get("sensor.camera_solar_test_battery").state == "unknown"      # until a second wake-up
     assert hass.states.get("image.camera_solar_test_picture").state != "unknown"
     assert hass.states.get("binary_sensor.camera_solar_test_awake").state == "on"
     await asyncio.sleep(0.4)

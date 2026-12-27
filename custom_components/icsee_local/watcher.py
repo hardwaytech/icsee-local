@@ -32,6 +32,7 @@ import asyncio
 import contextlib
 import hashlib
 import logging
+import statistics
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -56,6 +57,7 @@ MAX_FAILURES = 3          # logins in a row that did not work, without being ref
 FAILURE_PAUSE = 3600.0    # ...and how long no other is tried
 
 WAKE_UP = "wake-up"        # what a motion is called that is known from the wake-up alone
+NEAR = 3                   # percent: two readings of a battery this close agree
 MOTION_ALARMS = frozenset({"PIRAlarm", "HumanDetect", "appEventHumanDetectAlarm", "MotionDetect", "VideoMotion"})
 
 REFUSED = "login_refused"
@@ -82,6 +84,33 @@ class Picture:
     data: bytes = field(repr=False)
     taken: datetime
     motion: bool               # whether there was a motion in the 5 s before
+
+
+class Steady:
+    """The percentage of a battery, without a camera's odd readings: one said 74, 51 and 74 at three
+    wake-ups in a row, and went back and forth between 73 and 74 all evening.
+
+    What counts is the middle one of the last three readings, one per wake-up, if another of them
+    agrees with it. So a single odd one is never shown, and a real change is shown when a second
+    reading confirms it. If no two agree, but all three go up or all go down, the middle one counts
+    too: a battery that runs down fast is followed, one reading behind. A change by one is only
+    shown when three readings in a row say it."""
+
+    def __init__(self) -> None:
+        self.shown: int | None = None
+        self._last: list[int] = []
+
+    def read(self, percent: int, again: bool = False) -> int | None:
+        """Take a reading, and say what to show. `again`: it is another one of the same wake-up,
+        and takes the place of the one before."""
+        last = self._last = [*(self._last[:-1] if again else self._last[-2:]), percent]
+        middle = statistics.median_high(last) if len(last) == 3 else percent
+        agree = sum(abs(each - middle) <= NEAR for each in last) >= 2
+        one_way = len(last) == 3 and last in (sorted(last), sorted(last, reverse=True))
+        same = len(last) == 3 and len(set(last)) == 1
+        if (agree or one_way) and (self.shown is None or same or abs(middle - self.shown) > 1):
+            self.shown = middle
+        return self.shown
 
 
 class NeverWoke(ProtocolError):
@@ -140,7 +169,10 @@ class Watch:
         self.paused = False
         self.problem: str | None = None               # why the camera is not logged in to any more
         self.about: About | None = None
-        self.battery: Battery | None = None
+        self.battery: Battery | None = None           # as the camera last reported it
+        self.percent: int | None = None               # its percentage, once it is steady
+        self._steady = Steady()
+        self._read_at: datetime | None = None         # the wake-up of the last reading
         self.picture: Picture | None = None
         self.last_wake: datetime | None = None
         self.last_motion: datetime | None = None
@@ -170,7 +202,9 @@ class Watch:
     def begin_with(self, met: Met) -> None:
         """Before start(): the camera was visited a moment ago. This wake-up is taken as seen, so
         that it is not logged in to a second time."""
-        self.about, self.picture, self.battery, self.last_wake = met.about, met.picture, met.battery, met.woke
+        self.about, self.picture, self.last_wake = met.about, met.picture, met.woke
+        if met.battery:
+            self._told_battery(met.battery)
         self.awake, self._seen = True, asyncio.get_running_loop().time()
 
     async def stop(self) -> None:
@@ -369,8 +403,10 @@ class Watch:
             self._soon(self._take(session))
 
     def _told_battery(self, battery: Battery) -> None:
-        if battery != self.battery:
-            self.battery = battery
+        percent = self._steady.read(battery.percent, again=self._read_at is not None and self._read_at == self.last_wake)
+        self._read_at = self.last_wake
+        if (battery, percent) != (self.battery, self.percent):
+            self.battery, self.percent = battery, percent
             self._on_change()
 
     # ------------------------------------------------------------ pictures

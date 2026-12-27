@@ -65,14 +65,13 @@ async def test_a_camera_that_was_never_awake_knows_nothing_yet(hass, porch):
 async def test_a_wake_up_with_a_motion(hass, porch):
     await porch.wake()
     await until(hass, lambda: porch.watch.battery and porch.watch.picture)
-    assert (state(hass, AWAKE), state(hass, MOTION), state(hass, CHARGING), state(hass, BATTERY)) == (
-        "on", "on", "on", "83")
+    assert (state(hass, AWAKE), state(hass, MOTION), state(hass, CHARGING)) == ("on", "on", "on")
     assert "unknown" not in {state(hass, LAST_MOTION), state(hass, LAST_WAKE), state(hass, PICTURE)}
     assert hass.states.get(PICTURE).attributes["motion"] is True
 
     await porch.sleep()
     await until(hass, lambda: state(hass, AWAKE) == "off")
-    assert (state(hass, MOTION), state(hass, BATTERY)) == ("on", "83")          # for a minute; as last read
+    assert (state(hass, MOTION), state(hass, CHARGING)) == ("on", "on")         # for a minute; as last read
 
 
 async def test_a_wake_up_without_an_alarm_is_a_motion_too(hass, make_camera, add_entry, start):
@@ -97,6 +96,18 @@ async def test_the_picture_is_there_when_motion_turns_on(hass, porch):
     await porch.wake()
     await until(hass, lambda: seen)
     assert seen[0] not in ("unknown", "unavailable")
+
+
+async def test_the_battery_is_shown_once_a_second_wake_up_confirms_it(hass, porch):
+    shown = []
+    for percent in (74, 73, 74, 51, 74, 15, 60, 60):
+        porch.percent, logins = percent, porch.logins
+        await porch.wake()
+        await until(hass, lambda logins=logins: porch.logins == logins + 1 and porch.watch.battery and porch.held == 0)
+        await porch.sleep()
+        await until(hass, lambda: state(hass, AWAKE) == "off")
+        shown.append(state(hass, BATTERY))
+    assert shown == ["unknown", "73", "73", "73", "73", "73", "73", "60"]
 
 
 async def test_motion_turns_off_by_itself(hass, porch, monkeypatch):

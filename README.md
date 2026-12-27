@@ -136,7 +136,7 @@ device named "Camera Porch":
 | **Motion** | `binary_sensor.camera_porch_motion` | On when the camera wakes or reports a motion, and for a minute after |
 | **Awake** | `binary_sensor.camera_porch_awake` | On while the camera is awake |
 | **Charging** | `binary_sensor.camera_porch_charging` | On while the sun charges the battery |
-| **Battery** | `sensor.camera_porch_battery` | In percent, as of the last wake-up |
+| **Battery** | `sensor.camera_porch_battery` | In percent. A new number is shown once a second wake-up confirms it |
 | **Last motion** | `sensor.camera_porch_last_motion` | When something last moved |
 | **Last wake-up** | `sensor.camera_porch_last_wake_up` | When it last woke |
 | **IP** | `sensor.camera_porch_ip` | The address it was set up with |
@@ -190,7 +190,7 @@ video for them.
 | **Awake** never turns on | The camera has another address than the one it was set up with, or its port is not reachable | Compare the **IP** sensor with your router, then Reconfigure |
 | **Awake** has the attribute `problem: login_refused` | The camera's password was changed | Home Assistant asks for the new one under **Settings > Devices & services** |
 | **Awake** has `problem: other_camera` | Another camera has the address now. It was left alone | Reserve the address in your router, or Reconfigure with the right one |
-| **Battery** does not change | It is read at a wake-up, and only when the camera itself knows it. At exactly 15 % it is not believed: that is what the camera says when it does not know | Wait for the next wake-up |
+| **Battery** is unknown or does not change | It is read at a wake-up, and a new number is shown once a second wake-up confirms it. A change by one takes three. A reading of exactly 15 % is not believed: that is what the camera says when it does not know | Wait for the next wake-ups |
 | **Motion** turns on and nobody was there | The iCSee app opened the camera, or its motion sensor saw something warm, such as an animal | Lower the sensitivity of the motion sensor in the iCSee app, if your camera has that setting |
 | **Low** and **High** show a still picture | The camera is asleep | See [Looking at the video](#looking-at-the-video) |
 | The video of a camera that is awake does not start | The browser cannot play H.265, or the player was open before the camera woke | Close the player and open it again; try another browser |

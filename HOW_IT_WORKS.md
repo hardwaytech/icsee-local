@@ -72,7 +72,10 @@ One wake-up is one visit, with one login:
    after its port opened in the middle of the cases, and 2.9 at most.
 5. **The battery.** It could be read like a setting, but what is
    stored there is often wrong. The camera is asked to report it
-   instead.
+   instead. The report is far off now and then too (74, 51 and 74 % at
+   three wake-ups in a row), so what is shown is the middle one of the
+   last three, if another one agrees with it or all three go the same
+   way.
 6. **The wait for the alarm**, until 3 seconds after the port opened,
    or 2 seconds after the alarm. An alarm in that time is about the
    motion that was told already, and only brings another picture. Then

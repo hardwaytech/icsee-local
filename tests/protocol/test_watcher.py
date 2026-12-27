@@ -18,6 +18,46 @@ QUICK = {"PROBE_TIMEOUT": 0.2, "PROBE_EVERY": 0.02, "WAKE_GAP": 0.15, "ALARM_WAI
          "FEED_LINGER": 0.1, "SAME_ALARM": 0.05}
 
 
+class SteadyTest(unittest.TestCase):
+    """What is shown after each of these readings, one per wake-up."""
+
+    def check(self, readings, shown):
+        steady = watcher.Steady()
+        self.assertEqual([steady.read(percent) for percent in readings], shown)
+
+    def test_one_reading_is_not_enough(self):
+        self.check([74, 74], [None, 74])
+
+    def test_an_odd_reading_is_never_shown(self):
+        self.check([74, 74, 51, 74, 73, 100, 74], [None, 74, 74, 74, 74, 74, 74])
+
+    def test_not_even_when_it_is_the_first(self):
+        self.check([51, 74, 74], [None, None, 74])
+
+    def test_a_change_soon_after_an_odd_reading_has_to_be_confirmed_too(self):
+        self.check([74, 74, 51, 74, 60, 60], [None, 74, 74, 74, 74, 60])
+        self.check([74, 74, 51, 60, 60], [None, 74, 74, 74, 60])
+
+    def test_a_number_that_goes_back_and_forth_stands_still(self):
+        self.check([74, 73, 74, 73, 74, 73, 73, 74], [None, 73, 73, 73, 73, 73, 73, 73])
+
+    def test_a_change_by_one_is_shown_when_it_stays(self):
+        self.check([74, 74, 73, 73, 73], [None, 74, 74, 74, 73])
+
+    def test_a_jump_is_shown_at_the_second_reading(self):
+        self.check([40, 40, 40, 90, 91], [None, 40, 40, 40, 90])
+
+    def test_a_battery_that_runs_down_fast_is_followed_one_reading_behind(self):
+        self.check([50, 42, 34, 26, 18, 10], [None, None, 42, 34, 26, 18])
+
+    def test_two_readings_of_one_wake_up_are_one(self):
+        steady = watcher.Steady()
+        steady.read(51)
+        self.assertIsNone(steady.read(51, again=True))
+        self.assertIsNone(steady.read(74, again=True))
+        self.assertEqual(steady.read(74), 74)
+
+
 class WatchTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.cameras, self.watches, self.motions = [], [], []
@@ -183,6 +223,22 @@ class WatchTest(unittest.IsolatedAsyncioTestCase):
         await camera.wake()
         await self.until(lambda: camera.pictures_taken >= 3 and camera.held == 0)
         self.assertEqual((watch.battery.percent, watch.battery.charging), (77, True))
+
+    async def test_reports_of_one_wake_up_do_not_confirm_each_other(self):
+        camera = await self.camera(percent=51)
+        watch = self.watch()
+        watch.set_keep_awake(True)
+        await camera.wake()
+        await self.until(lambda: watch._hold and watch.battery)
+        camera.tell_battery()
+        await asyncio.sleep(0.05)
+        self.assertIsNone(watch.percent)
+        watch.set_keep_awake(False)
+        await self.until(lambda: camera.held == 0)
+        await camera.sleep()
+        await self.until(lambda: not watch.awake)
+        await camera.wake()
+        await self.until(lambda: watch.percent == 51)
 
     async def test_a_battery_told_in_the_answer_itself_is_read_too(self):
         camera = await self.camera(report_in_answer=True, percent=64, electable=2)
