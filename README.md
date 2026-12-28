@@ -245,19 +245,25 @@ app still wakes the camera. Nothing is changed on the camera.
    iCSee app. Home Assistant then asks the camera which server of the
    maker it talks to. Without this the app cannot wake the camera after
    the next step.
-3. **Add the rule to your router**, one per camera:
+3. **Add the rule to your router.** One rule is enough for all your
+   cameras, and Home Assistant tells them apart by itself:
 
    | | |
    |---|---|
    | Kind | Destination NAT |
    | Protocol | TCP |
-   | From | the camera's address, any port |
+   | From | the addresses of your cameras, any port |
    | To | any address, port 6612 |
    | Send it to | Home Assistant's address, port 6612 |
 
    **Always fill in "From".** Home Assistant itself connects to the
    maker's server on this port, and a rule for everyone would send that
-   back to Home Assistant.
+   back to Home Assistant. If your cameras are on a network without
+   Home Assistant, that whole network can stand there.
+
+   **Only cameras with the option turned on may be in the rule.** Any
+   other gets no answer from Home Assistant, and then the iCSee app
+   cannot wake it.
 4. **Make the camera connect anew.** It keeps the connection it has,
    also over several wake-ups, and a new rule does not touch that one.
    What worked: block the camera's outgoing TCP port 6612 in the
@@ -284,12 +290,12 @@ has to put its own address on these connections ("source NAT",
 iptables -t nat -A POSTROUTING -s 192.0.2.21 -d 192.0.2.10 -p tcp --dport 6612 -j MASQUERADE
 ```
 
-What was tried: a rule like the one in the table, on a UniFi gateway,
-with the camera on a network of its own, and this integration's code in
-a test program. It woke a real camera three times out of three, in 4
-seconds, and the iCSee app woke it too. Not tried yet: the button and
-the video inside Home Assistant with a real camera, and the two
-commands above.
+What was tried: a rule like the one in the table, for one camera, on a
+UniFi gateway, with the camera on a network of its own, and this
+integration's code in a test program. It woke a real camera three times
+out of three, in 4 seconds, and the iCSee app woke it too. Not tried
+yet: one rule for several real cameras, the button and the video inside
+Home Assistant with a real camera, and the two commands above.
 
 ### Good to know
 
@@ -315,6 +321,7 @@ commands above.
 | **Wake up** stays unavailable | The camera has not connected. After a restart of Home Assistant, let it wake once. Otherwise do step 4 again. Check that the rule has the camera's present address, and that the firewall lets the camera reach Home Assistant on TCP port 6612 |
 | The log says that port 6612 could not be opened | Another program on the same machine uses it. Stop it, or do without waking |
 | The log says that what Home Assistant passes on comes back to it | The rule is not limited to the camera. Fill in "From" |
+| The iCSee app no longer wakes a camera that has no button **Wake up** | The rule sends its connection to Home Assistant too. Turn the option on for it, or take it out of the rule |
 | **Wake up** works and the iCSee app does not | Wake the camera once: Home Assistant then learns which server the app uses. Check that Home Assistant may reach the internet on TCP port 6612 |
 
 ## Troubleshooting
