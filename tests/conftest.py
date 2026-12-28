@@ -49,6 +49,16 @@ def _short_waits(monkeypatch):
         monkeypatch.setattr(watcher, name, value)
 
 
+@pytest.fixture(autouse=True)
+def _any_free_port(monkeypatch):
+    """The port cameras are woken over is a free one here, and nothing is passed on to the internet."""
+    from custom_components.icsee_local import heartbeat
+    monkeypatch.setattr(heartbeat, "PORT", 0)
+    monkeypatch.setattr(heartbeat, "GONE_AFTER", 0.2)
+    monkeypatch.setattr(heartbeat, "WAKE_ANSWER", 0.2)
+    monkeypatch.setattr(heartbeat, "usable", lambda _address: False)
+
+
 @pytest.fixture
 async def make_camera(monkeypatch):
     """A stand-in camera that sleeps: await make_camera(alarm=None, ...)."""
@@ -95,4 +105,5 @@ async def start(hass):
     if hub := hass.data.get(DOMAIN):
         for watch in list(hub.watches.values()):
             await watch.stop()
+        await hub.heartbeat.stop()
         await hub.server.stop()

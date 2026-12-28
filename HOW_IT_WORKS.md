@@ -17,7 +17,7 @@ whoever wants to change the code.
 ## The short version
 
 ```
-Home Assistant ──► camera, TCP port 34567, twice a second
+Home Assistant ──► camera, TCP port 34567, twice a second (*)
    │
    ├── no answer: it sleeps
    │
@@ -25,6 +25,9 @@ Home Assistant ──► camera, TCP port 34567, twice a second
          one login, a picture ──► Picture, Motion
          the battery, a wait for its alarm
          then the connection is closed, and the camera sleeps again
+
+(*) or not at all, if the camera can be woken from Home Assistant:
+    then it says itself when it wakes
 ```
 
 - **Home Assistant connects to the camera**, never the other way
@@ -33,6 +36,9 @@ Home Assistant ──► camera, TCP port 34567, twice a second
 - **The integration contacts nothing but your cameras.** It has no
   dependency outside Home Assistant and makes no connection to the
   internet.
+
+There is one exception to the first and the last, which you have to
+turn on: [waking a camera](#waking-a-camera).
 
 ## Noticing a wake-up
 
@@ -43,7 +49,8 @@ is the first sign that something happened, and for most wake-ups the
 only one: the camera that was watched for two weeks sent a motion alarm
 in 114 of 601 visits. This is why a wake-up is taken as a motion. The
 iCSee app wakes a camera too, and nothing the camera says tells the two
-apart.
+apart. Only when the app's request [passes through Home
+Assistant](#waking-a-camera) is it known.
 
 `watcher.py` tries the port of each camera, waits half a second for an
 answer and tries again. A sleeping camera
@@ -52,6 +59,14 @@ nothing answers a TCP connection.
 
 A camera counts as asleep again after 5 seconds without an answer,
 since a single try fails now and then during a wake-up.
+
+**A camera that is set up to be [woken](#waking-a-camera) says it
+itself.** Its own connection then comes to Home Assistant, and over it
+the camera tells when it wakes and when it falls asleep. So its port is
+left alone, but for the about 3.5 seconds between that message and the
+moment the port opens. The port is tried as above only while that
+connection is not there: for a camera without the option, and after a
+restart of Home Assistant until the camera has connected again.
 
 ## A visit
 
@@ -93,7 +108,9 @@ slept at once in one case and after 1.6 seconds in another.
 So the connection is simply not closed while **Keep awake** is on or
 someone looks at the pictures, and a video keeps the camera awake by
 itself. All of it ends after 5 minutes, and the camera is then left
-alone until it has slept, because every second awake costs battery.
+alone until it has slept, because every second awake costs battery. If
+it can be [woken](#waking-a-camera), opening its video does not wake it
+for an hour after that. The button **Wake up** ends both.
 
 ## The video
 
@@ -114,34 +131,86 @@ same time.
 
 ## Waking a camera
 
-Nothing here wakes a camera. The one request on the local network that
-is meant to do it does not work on the cameras it was tried on.
+This is optional, and off unless you turn it on. How to set it up is in
+the [README](README.md#waking-a-camera-from-home-assistant).
 
-- **What the app does.** The maker's public software kit shows it. To
-  wake a camera, the app does two things at once: it asks the maker's
-  server, to which the camera keeps a connection while it sleeps, and
-  it broadcasts a packet on its own network, about ten times a second
-  until the camera answers. The packet goes to UDP port 4569, from
-  port 6008, and is 64 bytes long: `M1WQ`, the bytes `10 00`,
-  `000000`, and zeros. It names no camera and carries no password.
-- **What was tried.** That very broadcast, from inside the cameras' own
-  network, about ten times a second for 15 seconds, with sleeping
-  cameras in reach. They slept on, during it and for the 20 seconds
-  after.
-  Sent straight to a camera's address it did not work either, nor did
-  a search request to UDP ports 34569 and 34571. Other models or a
-  newer firmware may still react to it.
-- **The way through the maker's server** needs the login of an iCSee
-  account. It is not used: this integration is a local one.
+A sleeping camera answers nothing, but its network chip keeps one TCP
+connection open to a server of the maker, on port 6612. The iCSee app
+wakes the camera through that server. If the router sends the
+connection to Home Assistant instead, `heartbeat.py` is at its other
+end.
 
-If you know more, please open an issue.
+- **The camera is answered here**, at once, with the same bytes the
+  maker's server sends. So Home Assistant can wake it also when the
+  maker's server cannot be reached.
+- **Everything the camera says is passed on** to the maker's server
+  over a second connection, unchanged, and what that server says is
+  passed on to the camera, except for the two answers it has already.
+  The app's request to wake the camera is one of those messages, so the
+  app goes on working.
+- **Which server the camera meant** is lost when the router redirects
+  the connection. The camera has the address in a setting
+  (`NetWork.HeartBeatServCfg`), which is read at each wake-up and kept
+  with the entry. It is another one after most wake-ups. Only an
+  address on the internet is accepted.
+- **A wake-up that follows such a request within 15 seconds is no
+  motion.** Otherwise it is one, as without all this.
+
+### The messages
+
+Each has 4 letters, the length of its body (2 bytes, low byte first),
+6 more bytes that are the text `000000` in all but one, and the body.
+Some are filled up with zeros. The serial number and the key take 16
+bytes each.
+
+| | From | Body | |
+|---|---|---|---|
+| `M1GQ` | camera | 48 | First on every connection: its serial number twice, and a key it makes anew each time |
+| `M1GP` | server | 36, filled up to 52 in all | The serial number, 120 (8 bytes) and `Success OK`. 120 is how many seconds to leave between two reports |
+| `M1RQ` | camera | 72 | The serial number twice, and the address of another server of the maker, as text. Sent twice |
+| `M1RP` | server | 36 | The serial number, 4 zeros and `Success OK` |
+| `M1HB` | camera | 50, filled up to 64 in all | A report: the serial number and a few numbers. The last 2 of the 6 bytes in front say whether it is awake (1) or asleep (0). Sent every 120 seconds, and when it wakes or falls asleep. Not answered |
+| `M1WQ` | server | 16, filled up to 64 in all | **Wake up.** The body is the key of this connection's `M1GQ` |
+
+On the camera that was tried, `M1WQ` with its key woke it after about
+0.5 seconds, and port 34567 was open 4 to 5 seconds after the message.
+In five wake-ups out of five during which it was connected, one of
+them a motion, it said that it was awake 3.4 to 3.8 seconds before its
+port opened.
+With an empty key nothing happened. After such a wake-up the camera
+closes the connection and makes a new one, with a new key.
+
+When Home Assistant closed the connection, that camera did not make a
+new one while it slept, for the 3 minutes it was watched. It did when
+it next woke.
+
+### What does not work
+
+- **The app's request on the local network.** The app also sends an
+  `M1WQ` without a key to UDP port 4569, about ten times a second. The
+  cameras that were tried slept on: as a broadcast from inside their own
+  network, sent straight to them, and with the right key in it.
+- **A search request** to UDP ports 34569 and 34571.
+- **Making the camera connect to Home Assistant by a setting.** It has
+  one for the maker's directory of servers (`NetWork.NetPubCfgDomain`).
+  It takes another address there and keeps it, but does not use it.
+  That is why the router has to help. This integration writes no
+  setting.
 
 ## Security model
 
 ### What is exposed
 
-- **No port is opened on your network.** The video server listens on
-  `127.0.0.1` only, which other machines cannot reach.
+- **No port is opened on your network**, unless you turn on waking a
+  camera. The video server listens on `127.0.0.1` only, which other
+  machines cannot reach.
+- **With waking turned on for a camera, TCP port 6612 is open** on
+  every address of the machine. A connection that does not begin with
+  the serial number of such a camera is closed without an answer.
+  Whoever is on your network and knows that number can pretend to be
+  the camera: Home Assistant then cannot wake it, and what they say is
+  passed on to the maker's server. They get no password, no picture and
+  no video. Do not open this port to the internet.
 - **A stream's address holds a random word**, made anew at every start
   of Home Assistant. Another program on the same machine has to know
   it to open the stream. No address holds a camera's password.
@@ -173,6 +242,15 @@ cameras speak on a local network.
 
 To report a security problem, see [SECURITY.md](SECURITY.md).
 
+### What goes to the internet
+
+Nothing, unless you turn on waking a camera. Then what the camera says
+on that one connection is passed on to the maker's server, as the
+camera would have sent it itself: its serial number, a key for this
+connection, whether it sleeps, and a few numbers such as the strength
+of its Wi-Fi signal. Home Assistant adds nothing to it. The camera's
+password and its pictures are not part of it.
+
 ## The protocol
 
 The cameras speak a protocol known as DVRIP or Sofia, on TCP port
@@ -202,13 +280,14 @@ messages that are used. What was learned from a real camera
 | Module | What it does | Needs Home Assistant |
 |---|---|---|
 | `dvrip.py` | The protocol: packets, login, requests, alarms, frames | No |
-| `watcher.py` | Tries the port, makes the visits, keeps a camera awake | No |
+| `watcher.py` | Notices a wake-up, makes the visits, keeps a camera awake | No |
 | `video.py` | Shares a stream between its viewers | No |
 | `rtsp.py` | The video server on localhost | No |
+| `heartbeat.py` | Wakes a camera, and passes its connection on to the maker. Optional | No |
 | `__init__.py` | The hub the entries share, devices, set-up | Yes |
-| `config_flow.py` | Add device and Reconfigure | Yes |
-| `entity.py`, `camera.py`, `image.py`, `binary_sensor.py`, `sensor.py`, `switch.py` | The entities | Yes |
+| `config_flow.py` | Add device, Reconfigure and the option | Yes |
+| `entity.py`, `camera.py`, `image.py`, `binary_sensor.py`, `sensor.py`, `switch.py`, `button.py` | The entities | Yes |
 
-The four modules that do not need Home Assistant are tested with
+The five modules that do not need Home Assistant are tested with
 Python alone, against a stand-in camera on localhost
 (`tests/protocol`). No test reaches a real camera.

@@ -13,14 +13,14 @@
 ## Layout
 
 - `custom_components/icsee_local/` is the integration, and everything
-  that is installed. `dvrip.py`, `watcher.py`, `video.py` and
-  `rtsp.py` must not import Home Assistant: they are tested with
-  Python alone.
+  that is installed. `dvrip.py`, `watcher.py`, `video.py`, `rtsp.py`
+  and `heartbeat.py` must not import Home Assistant: they are tested
+  with Python alone.
 - `custom_components/icsee_local/translations/en.json` holds every
   text a dialog shows.
 - `custom_components/icsee_local/brand/` holds the icon. `draw.py`
   there draws it; it is not part of the running integration.
-- `tests/protocol/` tests the four modules above with `unittest` and
+- `tests/protocol/` tests the five modules above with `unittest` and
   nothing else. `tests/test_*.py` test the rest inside Home Assistant.
 - `tests/fake_camera.py` is the stand-in camera every test talks to.
   What a real camera is found to do differently goes into it first, so
@@ -49,7 +49,15 @@
 - **Never send a camera a request to see what happens** in code that
   ships.
 - **Local only.** The integration talks to the cameras and to nothing
-  else: no account, no server of the maker.
+  else: no account, no server of the maker. The one exception is off
+  unless the user turns it on: `heartbeat.py` passes on, unchanged, what
+  a camera and its maker's server say to each other, so that the app
+  still wakes a camera whose connection comes to Home Assistant. It
+  sends that server nothing of its own.
+- **Everything works without waking.** It needs a rule in the user's
+  router, which not everybody can make. No other part may depend on it.
+- **No code for a router.** How to make the rule is in the README, in
+  words that fit any router. The integration controls none.
 - **No code from projects under another licence.** This one is MIT.
   Some of the public work on this protocol is AGPL: read it for facts,
   and write the code anew.

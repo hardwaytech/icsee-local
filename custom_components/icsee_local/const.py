@@ -9,6 +9,10 @@ CONF_HOST = "host"
 CONF_USER = "user"
 CONF_PASSWORD = "password"
 CONF_SERIAL = "serial"
+CONF_MAKER = "maker"              # the server of the maker the camera last talked to while it slept
+
+# An entry's options.
+OPTION_WAKE = "wake"              # wake the camera from Home Assistant: heartbeat.py
 
 DEFAULT_USER = "admin"
 

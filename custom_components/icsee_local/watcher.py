@@ -3,15 +3,23 @@
 A solar camera sleeps almost all the time. Its own motion sensor (PIR) wakes it, it stays awake
 for about 12 seconds, and only then does its port answer: that a port opened is the first sign
 that something happened. So the port is tried twice a second, which a sleeping camera does not
-notice, and when it opens there is one short visit (Watch._visit):
+notice, and when it opens there is one short visit (Watch._visit).
+
+A camera whose own connection comes to Home Assistant (heartbeat.py, an option) says itself when it
+wakes, about 3.5 s before its port opens, and when it falls asleep. Its port is then left alone, but
+for those seconds in which it is about to open. The port is tried all the time only while the camera
+says nothing: without that option, and with it after a restart, until the camera has connected anew.
+
+The visit:
 
     1. one login, and a picture at once, before anything else is asked: the camera takes about 0.2 s
        to answer any request, and what woke it does not wait
     2. the camera's serial number has to be the one that is set up, or the picture is thrown away.
        Then the picture is shown and the wake-up is told as a motion, in this order, so that an
-       automation that starts with the motion finds the picture there. A wake-up is a motion: a camera that was watched for two weeks sent an alarm in only
-       one wake-up out of five, although it is its motion sensor that wakes it. The iCSee app wakes
-       a camera too, and nothing the camera says tells the two apart
+       automation that starts with the motion finds the picture there. A wake-up is a motion: a
+       camera that was watched for two weeks sent an alarm in only one wake-up out of five, although
+       it is its motion sensor that wakes it. The iCSee app wakes a camera too, and nothing the
+       camera says tells the two apart
     3. a subscription to its alarms. The camera sends its motion alarm, if it does, 1.4 s after the
        port opened in the middle, 2.9 s at most, and only to whoever is subscribed by then
     4. its battery
@@ -21,7 +29,9 @@ A connection keeps a camera awake and uses up its battery, so none is held for l
 unless someone wants the camera awake: "Keep awake" is on, or somebody is looking at its video.
 Even then it is let go after HOLD_LIMIT, and left alone until it has slept.
 
-Nothing here wakes a camera: no request on the local network is known to do that.
+A sleeping camera can be woken only over the connection it keeps itself, and only when that comes to
+Home Assistant (heartbeat.py), which is an option. A wake-up that was asked for in that way, by Home
+Assistant or by the iCSee app, is no motion. Everything else here works without it.
 
 This module does not import Home Assistant.
 """
@@ -39,12 +49,14 @@ from datetime import UTC, datetime
 
 from . import dvrip
 from .dvrip import About, Battery, LoginRefused, ProtocolError, Session
+from .heartbeat import Line
 from .video import Feed, Viewer
 
 _LOGGER = logging.getLogger(__name__)
 
 PROBE_TIMEOUT = 0.5       # how long a try waits for the port; an awake camera answers in a few hundredths
 PROBE_EVERY = 0.5         # from the start of a try to the start of the next
+PROBE_SOON = 0.25         # both, for a camera that said that it is waking
 FIRST_PICTURE = 1.5       # how long the picture of a wake-up may hold up the news of the motion
 WAKE_GAP = 5.0            # a single try fails now and then during a wake-up: asleep is this long without an answer
 ALARM_WAIT = 3.0          # how long after the port opened a visit waits for the motion alarm
@@ -53,6 +65,9 @@ FEED_LINGER = 5.0         # a video nobody looks at is kept this long, for a pla
 HOLD_LIMIT = 300.0        # the longest a camera is kept awake in one go
 SAME_ALARM = 1.0          # the same alarm, told over several connections
 FRESH = 0.4               # a picture younger than this is not taken again
+WAKE_WAIT = 9.0           # until a camera that is told to wake answers: 5 s. A player waits 10 s for its video
+ASKED = 15.0              # a wake-up this soon after the camera was told to wake is no motion
+VIDEO_PAUSE = 3600.0      # after HOLD_LIMIT, opening the video does not wake the camera for this long
 MAX_FAILURES = 3          # logins in a row that did not work, without being refused...
 FAILURE_PAUSE = 3600.0    # ...and how long no other is tried
 
@@ -164,6 +179,7 @@ class Watch:
     def __init__(self, camera: Camera, on_change: Callable[[], None], on_motion: Callable[[], None]) -> None:
         self.camera = camera
         self._on_change, self._on_motion = on_change, on_motion
+        self.line: Line | None = None                 # over which it can be woken, if that is wanted
         self.awake = False
         self.keep_awake = False
         self.paused = False
@@ -187,6 +203,8 @@ class Watch:
         self._visiting: Session | None = None         # the connection of the visit there is now
         self._hold: Session | None = None             # the connection that keeps it awake
         self._feeds: dict[str, tuple[Feed, Session]] = {}
+        self._waking = asyncio.Lock()
+        self._pause: asyncio.TimerHandle | None = None      # VIDEO_PAUSE, while it lasts
         self._opening = asyncio.Lock()
         self._taking = asyncio.Lock()
         self._failures = 0
@@ -213,6 +231,7 @@ class Watch:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         self._task = None
+        self._end_pause()
         await self._let_go()
         self.awake = False
 
@@ -230,16 +249,66 @@ class Watch:
         """Keep the camera awake from its next wake-up on, or from now if it is awake."""
         self.keep_awake = on
         if on:
-            self.resting = False
+            self._end_rest()
         self._on_change()
 
     def rename(self, name: str) -> None:
         self.camera = replace(self.camera, name=name)
+        if self.line:
+            self.line.name = name
 
     def _soon(self, work) -> None:
         task = asyncio.create_task(work)
         self._others.add(task)
         task.add_done_callback(self._others.discard)
+
+    # ------------------------------------------------------------ waking it
+
+    @property
+    def can_wake(self) -> bool:
+        return self.line is not None and self.line.ready and not self.problem and not self.paused
+
+    @property
+    def _up(self) -> bool:
+        """Awake, and not just asleep again: the camera says that itself, before its port was silent for
+        WAKE_GAP."""
+        return self.awake and not (self.line and self.line.asleep)
+
+    async def wake(self) -> bool:
+        """Wake the camera, and wait until it answers. False: it did not."""
+        if self.resting or self._pause:
+            self._end_rest()
+            self._on_change()
+        async with self._waking:
+            if self._up or not self.can_wake:
+                return self._up
+            self._asleep()                             # it just fell asleep, and the watch has not looked yet
+            with contextlib.suppress(asyncio.TimeoutError):
+                async with asyncio.timeout(WAKE_WAIT):
+                    if await self.line.wake():
+                        while not self.awake:
+                            await asyncio.sleep(0.05)
+            return self.awake
+
+    async def wake_for_video(self) -> bool:
+        """The same, for somebody who opens the video. A page that shows it all day would open it again
+        and again, so a camera that was let go after HOLD_LIMIT is not woken for that for a while."""
+        if self.can_play and self._up:
+            return True
+        return self.can_open and await self.wake() and self.can_play
+
+    def _end_rest(self) -> None:
+        self.resting = False
+        self._end_pause()
+
+    def _end_pause(self) -> None:
+        pause, self._pause = self._pause, None
+        if pause:
+            pause.cancel()
+
+    def _pause_over(self) -> None:
+        self._pause = None
+        self._on_change()
 
     # ------------------------------------------------------------ the watch
 
@@ -251,10 +320,21 @@ class Watch:
                 await self._look(loop)
             except (ProtocolError, OSError) as error:
                 _LOGGER.debug("Camera %s: %s", self.camera.name, error)
-            await asyncio.sleep(max(0.0, began + PROBE_EVERY - loop.time()))
+            every = PROBE_SOON if self._stirring else PROBE_EVERY
+            await asyncio.sleep(max(0.0, began + every - loop.time()))
+
+    @property
+    def _stirring(self) -> bool:
+        """The camera said that it is awake, and its port is not open yet."""
+        return self.line is not None and self.line.state is True and not self.awake
+
+    def _asleep(self) -> None:
+        if self.awake:
+            self.awake = self.resting = False
+            self._on_change()
 
     async def _look(self, loop: asyncio.AbstractEventLoop) -> None:
-        """One try of the port, and what follows from it."""
+        """What the camera says, or else one try of its port, and what follows from it."""
         if self._held():
             self._seen = loop.time()
             if self._held_since is None:
@@ -263,6 +343,8 @@ class Watch:
                 _LOGGER.info("Camera %s was kept awake for %d minutes and is let go, to save its battery",
                              self.camera.name, HOLD_LIMIT // 60)
                 self.resting, self.keep_awake = True, False
+                self._end_pause()
+                self._pause = loop.call_later(VIDEO_PAUSE, self._pause_over)
                 await self._let_go()
                 self._on_change()
             elif self._hold and not self._wanted():
@@ -270,20 +352,27 @@ class Watch:
                 await hold.close()
             return
         self._held_since = None
-        opened = await dvrip.connect(self.camera.host, PROBE_TIMEOUT)
+        said = self.line.state if self.line else None
+        if said is False:
+            self._asleep()
+            return
+        if said and self.awake and not self._wanted():
+            self._seen = loop.time()                   # it was visited, and will say when it falls asleep
+            return
+        opened = await dvrip.connect(self.camera.host, PROBE_SOON if self._stirring else PROBE_TIMEOUT)
         now = loop.time()
         if opened is None:
-            if self.awake and now - self._seen >= WAKE_GAP:
-                self.awake = self.resting = False
-                self._on_change()
+            if now - self._seen >= WAKE_GAP:
+                self._asleep()
             return
         self._seen = now
         woke = not self.awake
+        moved = woke and not (self.line and self.line.was_told(ASKED))
         if woke:
             self.awake, self.last_wake = True, datetime.now(UTC)
             self._on_change()
         if (woke or self._wanted()) and self._may_log_in():
-            await self._visit(opened, now, woke)
+            await self._visit(opened, now, moved)
         else:
             opened[1].close()
 
@@ -311,14 +400,14 @@ class Watch:
 
     # ------------------------------------------------------------ a visit
 
-    async def _enter(self, opened: tuple, woke_at: float | None = None, **handlers) -> Session:
+    async def _enter(self, opened: tuple, moved_at: float | None = None, **handlers) -> Session:
         """Log in over a connection just opened, once, and make sure it is the right camera.
-        `woke_at`: it just woke, so there was a motion, which is told here with a picture."""
+        `moved_at`: it woke by itself, so there was a motion, which is told here with a picture."""
         picture = None
         session = Session(*opened, on_alarm=self._alarm, on_battery=self._told_battery, **handlers)
         try:
             await session.login(self.camera.user, self.camera.password)
-            if woke_at is not None:
+            if moved_at is not None:
                 picture = await self._first_picture(session)
             about = await session.about()
             if self.camera.serial and about.serial != self.camera.serial:
@@ -327,8 +416,8 @@ class Watch:
                                 "address is changed with Reconfigure", self.camera.name, self.camera.host)
                 self._on_change()
                 raise ProtocolError("another camera answers at its address")
-            if woke_at is not None:
-                self._woken = woke_at
+            if moved_at is not None:
+                self._woken = moved_at
                 if picture:
                     self.picture = picture
                     self._on_change()
@@ -357,14 +446,17 @@ class Watch:
             self._on_change()
         return session
 
-    async def _visit(self, opened: tuple, opened_at: float, woke: bool) -> None:
+    async def _visit(self, opened: tuple, opened_at: float, moved: bool) -> None:
         loop = asyncio.get_running_loop()
-        session = self._visiting = await self._enter(opened, opened_at if woke else None)
+        session = self._visiting = await self._enter(opened, opened_at if moved else None)
         try:
-            if not woke:
+            if not moved:
                 await self._take(session)
             with contextlib.suppress(ProtocolError):         # a camera that does not know the request
                 await session.report_battery()
+            if self.line:
+                with contextlib.suppress(ProtocolError):
+                    self.line.set_address(await session.heartbeat_address())
             while session.alive:
                 until = max(opened_at + ALARM_WAIT, self._moved + LINGER)
                 if loop.time() >= until:
@@ -460,6 +552,11 @@ class Watch:
     @property
     def can_play(self) -> bool:
         return self.awake and not self.resting and not self.problem
+
+    @property
+    def can_open(self) -> bool:
+        """Whether somebody can open its video now: it is awake, or it can be woken for that."""
+        return self.can_play or (not self.awake and self.can_wake and self._pause is None)
 
     async def video(self, stream: str) -> Viewer | None:
         """A viewer for "low" or "high", or None while the camera sleeps. Ends with viewer.leave()."""

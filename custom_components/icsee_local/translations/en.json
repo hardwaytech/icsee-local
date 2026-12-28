@@ -48,5 +48,19 @@
       "reconfigure_successful": "The camera was checked and its entry updated.",
       "reauth_successful": "The camera took the new login."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options of {name}",
+        "description": "Everything works without this. A sleeping camera answers nothing, but it keeps one connection open to a server of its maker, and can be woken over it. If your router sends that connection to Home Assistant instead, Home Assistant can wake the camera too. [How to set it up]({guide})",
+        "data": {
+          "wake": "Wake the camera from Home Assistant"
+        },
+        "data_description": {
+          "wake": "Adds the button \"Wake up\", and opening the video wakes the camera. The camera also tells Home Assistant when it wakes, instead of being asked twice a second. Home Assistant then listens on TCP port {port}, and passes on what the camera and its maker's server say to each other, so that the iCSee app still works. The button can be pressed once the camera has connected."
+        }
+      }
+    }
   }
 }

@@ -21,11 +21,14 @@ For each camera you add, you get:
 - **Keep awake**: a switch that keeps the camera awake once it woke,
   so that there is time to look at the video.
 - **Battery and Charging**, and when it last moved and woke.
+- **Wake up**, if you set it up: a button that wakes the camera. Then
+  opening the video wakes it too.
 
-**What it cannot do is wake a sleeping camera.** The iCSee app can,
-through the maker's cloud. On the local network, the cameras that were
-tried ignore the app's own wake-up request (see [HOW_IT_WORKS.md](HOW_IT_WORKS.md#waking-a-camera)).
-What works today is in [Looking at the video](#looking-at-the-video).
+**A sleeping camera cannot simply be woken over the network**: it
+answers nothing. It does keep one connection open to its maker, and it
+can be woken over that one, if your router can send it to Home
+Assistant. This is optional, and everything else works without it. See
+[Waking a camera from Home Assistant](#waking-a-camera-from-home-assistant).
 
 Your cameras stay set up in the iCSee app, and keep talking to the
 maker's service as before. So this should not be seen as a security
@@ -125,8 +128,8 @@ was ever changed on the camera, so nothing has to be undone there.
 
 ## What each camera gets
 
-One entry and one device per camera, with eleven entities. For a
-device named "Camera Porch":
+One entry and one device per camera, with eleven entities, or twelve
+with **Wake up**. For a device named "Camera Porch":
 
 | Entity | Example id | What it is |
 |---|---|---|
@@ -141,6 +144,7 @@ device named "Camera Porch":
 | **Last wake-up** | `sensor.camera_porch_last_wake_up` | When it last woke |
 | **IP** | `sensor.camera_porch_ip` | The address it was set up with |
 | **Keep awake** | `switch.camera_porch_keep_awake` | Keeps the camera awake once it woke |
+| **Wake up** | `button.camera_porch_wake_up` | Wakes the camera. Only if you [set that up](#waking-a-camera-from-home-assistant) |
 
 The model, the firmware and the serial number are under "Device info"
 on the device's page.
@@ -158,7 +162,10 @@ camera can be reached now.
 **Opening the camera in the iCSee app turns Motion on too.** That also
 wakes it, and the camera does not say which of the two it was. It can
 send a report of a motion, but on the camera that was watched for two
-weeks only about one wake-up in five came with one.
+weeks only about one wake-up in five came with one. A camera that is
+set up to be [woken from Home Assistant](#waking-a-camera-from-home-assistant)
+is the exception: there, a wake-up somebody asked for is known, and is
+no motion.
 
 ## Looking at the video
 
@@ -169,6 +176,10 @@ seconds. To have time to look:
 2. The next time it wakes, by itself, by someone walking past or
    because the iCSee app opened it, Home Assistant keeps it awake.
 3. Open **Low** or **High**.
+
+If the camera can be [woken from Home Assistant](#waking-a-camera-from-home-assistant),
+just open **Low** or **High**: that wakes it, and the video starts
+after about 6 seconds.
 
 Looking at the video keeps the camera awake too. While it sleeps, both
 show the last picture.
@@ -181,6 +192,131 @@ for 5 minutes at each wake-up.
 Both streams are H.265. A browser that cannot play H.265 shows no
 video for them.
 
+## Waking a camera from Home Assistant
+
+**This is optional.** Without it, everything else described here works.
+With it:
+
+- the button **Wake up** wakes the camera, which takes about 5 seconds,
+  and the camera takes a new **Picture**;
+- opening **Low** or **High** wakes the camera;
+- a wake-up somebody asked for, here or in the iCSee app, does not turn
+  **Motion** on;
+- the camera itself tells Home Assistant when it wakes and when it falls
+  asleep, so Home Assistant no longer tries its port all day.
+
+### How it works
+
+Asleep, a camera answers nothing, but it keeps one connection open to a
+server of its maker, on TCP port 6612. The iCSee app wakes the camera
+through that server. If your router sends this connection to Home
+Assistant instead, Home Assistant can wake the camera the same way.
+
+```
+before:  camera ──► router ──► the maker's server ◄── iCSee app
+after:   camera ──► router ──► Home Assistant ──► the maker's server ◄── iCSee app
+```
+
+Home Assistant passes on everything the two say to each other, so the
+app still wakes the camera. Nothing is changed on the camera.
+
+### What you need
+
+- **A router that can redirect a connection that goes out.** The name
+  is "destination NAT", "DNAT" or "port redirect" for traffic from your
+  network to the internet. Routers made for it (OpenWrt, OPNsense,
+  pfSense, MikroTik, UniFi) have it. Most routers from an internet
+  provider do not: their "port forwarding" is only for connections that
+  come in.
+- **A fixed address for the camera and for Home Assistant**, reserved
+  in the router.
+- **The camera has to reach Home Assistant on TCP port 6612.** If the
+  two are on separate networks, the firewall between them must allow
+  it. If Home Assistant runs in a container without the host's network,
+  publish the port.
+
+### Setting it up
+
+1. **Turn the option on.** On the integration's page, choose
+   **Configure** in the menu of the camera's entry and turn on **Wake
+   the camera from Home Assistant**. The button **Wake up** appears,
+   and is unavailable for now.
+2. **Let the camera wake once**: walk in front of it, or open it in the
+   iCSee app. Home Assistant then asks the camera which server of the
+   maker it talks to. Without this the app cannot wake the camera after
+   the next step.
+3. **Add the rule to your router**, one per camera:
+
+   | | |
+   |---|---|
+   | Kind | Destination NAT |
+   | Protocol | TCP |
+   | From | the camera's address, any port |
+   | To | any address, port 6612 |
+   | Send it to | Home Assistant's address, port 6612 |
+
+   **Always fill in "From".** Home Assistant itself connects to the
+   maker's server on this port, and a rule for everyone would send that
+   back to Home Assistant.
+4. **Make the camera connect anew.** It keeps the connection it has,
+   also over several wake-ups, and a new rule does not touch that one.
+   What worked: block the camera's outgoing TCP port 6612 in the
+   router's firewall, let the camera wake once more, then remove the
+   block. Restarting the router should do as well, but was not tried.
+5. **Check it.** **Wake up** becomes available when the camera has
+   connected. Press it: about 5 seconds later **Awake** turns on. Then
+   wait until the camera sleeps, and open it in the iCSee app.
+
+On a router that runs Linux, the rule looks like this, with the
+camera at `192.0.2.21` and Home Assistant at `198.51.100.10`:
+
+```sh
+iptables -t nat -A PREROUTING -s 192.0.2.21 -p tcp --dport 6612 -j DNAT --to-destination 198.51.100.10:6612
+```
+
+**If the camera and Home Assistant are on the same network**, this
+rule alone is not enough: Home Assistant's answer would go straight to
+the camera, which does not expect it from there. The router then also
+has to put its own address on these connections ("source NAT",
+"masquerade", or "NAT reflection"):
+
+```sh
+iptables -t nat -A POSTROUTING -s 192.0.2.21 -d 192.0.2.10 -p tcp --dport 6612 -j MASQUERADE
+```
+
+What was tried: a rule like the one in the table, on a UniFi gateway,
+with the camera on a network of its own, and this integration's code in
+a test program. It woke a real camera three times out of three, in 4
+seconds, and the iCSee app woke it too. Not tried yet: the button and
+the video inside Home Assistant with a real camera, and the two
+commands above.
+
+### Good to know
+
+- **While Home Assistant is off, the iCSee app cannot wake the camera
+  either.** The camera still wakes at a motion.
+- **After a restart of Home Assistant, the camera may have to wake once
+  by itself** before Home Assistant or the app can wake it again. The
+  camera that was tried did not connect again while it slept, for the 3
+  minutes it was watched, and did so as soon as something moved.
+- **It uses the battery.** The camera is let go after 5 minutes. After
+  that, opening the video does not wake it for an hour, so that a page
+  left open does not wake it all day. **Wake up** still does.
+- **A dashboard card that plays the video by itself** wakes the camera
+  every time the page is opened. Use a card that shows the picture and
+  opens the video when you press it.
+- **To undo it**, remove the rule from the router and turn the option
+  off. The camera goes back to the maker's server when it next connects.
+
+### When it does not work
+
+| What you see | What to do |
+|---|---|
+| **Wake up** stays unavailable | The camera has not connected. After a restart of Home Assistant, let it wake once. Otherwise do step 4 again. Check that the rule has the camera's present address, and that the firewall lets the camera reach Home Assistant on TCP port 6612 |
+| The log says that port 6612 could not be opened | Another program on the same machine uses it. Stop it, or do without waking |
+| The log says that what Home Assistant passes on comes back to it | The rule is not limited to the camera. Fill in "From" |
+| **Wake up** works and the iCSee app does not | Wake the camera once: Home Assistant then learns which server the app uses. Check that Home Assistant may reach the internet on TCP port 6612 |
+
 ## Troubleshooting
 
 | What you see | Why | What to do |
@@ -191,22 +327,25 @@ video for them.
 | **Awake** has the attribute `problem: login_refused` | The camera's password was changed | Home Assistant asks for the new one under **Settings > Devices & services** |
 | **Awake** has `problem: other_camera` | Another camera has the address now. It was left alone | Reserve the address in your router, or Reconfigure with the right one |
 | **Battery** is unknown or does not change | It is read at a wake-up, and a new number is shown once a second wake-up confirms it. A change by one takes three. A reading of exactly 15 % is not believed: that is what the camera says when it does not know | Wait for the next wake-ups |
-| **Motion** turns on and nobody was there | The iCSee app opened the camera, or its motion sensor saw something warm, such as an animal | Lower the sensitivity of the motion sensor in the iCSee app, if your camera has that setting |
+| **Motion** turns on and nobody was there | The iCSee app opened the camera (unless it can be [woken from Home Assistant](#waking-a-camera-from-home-assistant)), or its motion sensor saw something warm, such as an animal | Lower the sensitivity of the motion sensor in the iCSee app, if your camera has that setting |
 | **Low** and **High** show a still picture | The camera is asleep | See [Looking at the video](#looking-at-the-video) |
 | The video of a camera that is awake does not start | The browser cannot play H.265, or the player was open before the camera woke | Close the player and open it again; try another browser |
 | **Picture** is unknown after a restart | The picture is kept in memory | It is back at the next wake-up |
 
 ## Limitations
 
-- **It cannot wake a sleeping camera.**
+- **It wakes a sleeping camera only with the help of your router.** See
+  [Waking a camera from Home Assistant](#waking-a-camera-from-home-assistant).
 - **One model was tried**, and most of the integration has only run
   against a simulated camera. See [DEVICES.md](DEVICES.md).
 - **It reads and never writes.** No setting of a camera is changed.
   There is no pan and tilt, no light or siren, no two-way audio and no
   playback of recordings.
-- **The camera's port is tried twice a second**, all day. That is
-  the only way to notice a wake-up, and a sleeping camera does not
-  notice it.
+- **The camera's port is tried twice a second**, all day. Without the
+  help of your router that is the only way to notice a wake-up, and a
+  sleeping camera does not notice it. A camera that can be [woken from
+  Home Assistant](#waking-a-camera-from-home-assistant) says itself when
+  it wakes.
 - **The video is for Home Assistant's own players.** It is served on
   the machine Home Assistant runs on and nowhere else, so a go2rtc or
   a recorder on another machine cannot open it.

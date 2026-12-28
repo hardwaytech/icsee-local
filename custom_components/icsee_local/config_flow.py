@@ -16,6 +16,9 @@ address, a new password, or the address of the camera that replaced it. It goes 
 steps. The entry, its device and its entities stay. When a camera that is set up refuses its login,
 Home Assistant shows the same form by itself.
 
+"Configure", in the same menu, has one option: whether the camera can be woken from Home Assistant,
+which needs a rule in the router as well (heartbeat.py). It is off unless it is turned on.
+
 A wrong login a few times in a row locks a camera's account, so a login is sent once: one that was
 refused is not sent to that address again for half an hour, whatever is typed, and after three
 refused ones nothing is sent there until the half hour is over.
@@ -27,18 +30,29 @@ import asyncio
 
 import voluptuous as vol
 
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
+from homeassistant.helpers.selector import BooleanSelector, TextSelector, TextSelectorConfig, TextSelectorType
 from homeassistant.setup import async_setup_component
 from homeassistant.util.network import is_host_valid
 
-from . import watcher
-from .const import CONF_HOST, CONF_PASSWORD, CONF_SERIAL, CONF_USER, DEFAULT_USER, DOMAIN, camera_key
+from . import heartbeat, watcher
+from .const import (
+    CONF_HOST,
+    CONF_MAKER,
+    CONF_PASSWORD,
+    CONF_SERIAL,
+    CONF_USER,
+    DEFAULT_USER,
+    DOMAIN,
+    OPTION_WAKE,
+    camera_key,
+)
 from .dvrip import LoginRefused, ProtocolError
 
 WAKE_WAIT = 300.0        # seconds the dialog waits for the camera to wake
 CLOSING_WAIT = 60.0      # seconds a page has to ask for the result, before the camera is watched as before
+GUIDE = "https://github.com/hardwaytech/icsee-local#waking-a-camera-from-home-assistant"
 
 _PASSWORD = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="off"))
 _TEXT = TextSelector(TextSelectorConfig(autocomplete="off"))
@@ -73,6 +87,11 @@ class IcseeLocalFlow(ConfigFlow, domain=DOMAIN):
         self._met: watcher.Met | None = None
         self._paused: watcher.Watch | None = None      # the entry's watch, while the dialog has its camera
         self._closing: asyncio.TimerHandle | None = None
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(_entry: ConfigEntry) -> OptionsFlow:
+        return IcseeLocalOptions()
 
     @callback
     def async_remove(self) -> None:
@@ -198,6 +217,8 @@ class IcseeLocalFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_done(self, _user_input: dict | None = None) -> ConfigFlowResult:
         about = self._met.about
         data = {**self._typed, CONF_SERIAL: about.serial}
+        if self._entry and self._entry.data[CONF_SERIAL] == about.serial and CONF_MAKER in self._entry.data:
+            data[CONF_MAKER] = self._entry.data[CONF_MAKER]
         await self.async_set_unique_id(about.serial)
         if self._entry is None:
             self._abort_if_unique_id_configured()
@@ -210,3 +231,13 @@ class IcseeLocalFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(
                 reason="reauth_successful" if self.source == SOURCE_REAUTH else "reconfigure_successful")
         return self.async_create_entry(title=f"Camera {about.model or 'iCSee'}", data=data)
+
+
+class IcseeLocalOptions(OptionsFlow):
+    async def async_step_init(self, user_input: dict | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+        wake = self.config_entry.options.get(OPTION_WAKE, False)
+        return self.async_show_form(
+            step_id="init", data_schema=vol.Schema({vol.Required(OPTION_WAKE, default=wake): BooleanSelector()}),
+            description_placeholders={"name": self.config_entry.title, "port": str(heartbeat.PORT), "guide": GUIDE})

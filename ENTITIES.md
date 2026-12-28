@@ -21,8 +21,8 @@ Local**, and the entry has one device.
   `sw_version` and `serial_number` the same way. The camera also
   reports a MAC address, which is not shown: on the camera that was
   tried it is not the one it has on the network.
-- **The entities are always available.** A camera that sleeps is a
-  camera that works.
+- **The entities are always available**, but for [Wake up](#wake-up). A
+  camera that sleeps is a camera that works.
 
 ## Entities
 
@@ -31,7 +31,9 @@ Local**, and the entry has one device.
 A `binary_sensor` with device class `motion`.
 
 - **On** when the camera wakes: its motion sensor is what wakes it. The
-  iCSee app wakes it too, and the camera does not say which it was.
+  iCSee app wakes it too, and the camera does not say which it was. If
+  the camera is set up to be woken from Home Assistant, a wake-up that
+  somebody asked for, there or in the app, does not count.
 - **On** as well when the camera reports a motion while it is awake.
   Not every motion is reported, so one that happens while **Keep
   awake** holds the camera can be missed.
@@ -43,7 +45,9 @@ A `binary_sensor` with device class `motion`.
 ### Awake
 
 A `binary_sensor`, diagnostic: on from the moment the camera answers
-until it has not answered for 5 seconds.
+until it has not answered for 5 seconds. A camera that can be
+[woken](#wake-up) says itself when it falls asleep, and this turns off
+at once.
 
 | Attribute | |
 |---|---|
@@ -69,6 +73,9 @@ The camera's two video streams, as `camera` entities.
 
 - **While the camera is awake** they play, with sound.
 - **While it sleeps** they show the last picture, and have no stream.
+  If the camera can be [woken](#wake-up), they have one: opening it wakes
+  the camera, and the video starts after about 6 seconds. A still
+  picture (`camera.snapshot`) does not wake it.
 - **Whoever already looks when the camera wakes** gets its pictures as
   they come. For the video itself, close the player and open it again.
 
@@ -77,10 +84,27 @@ The camera's two video streams, as `camera` entities.
 A `switch`. While it is on, the camera is kept awake from its next
 wake-up on, or from now if it is awake.
 
-- It does not wake the camera.
+- It does not wake the camera: turn it on, then press
+  [Wake up](#wake-up).
 - It turns itself off after the camera was kept awake for 5 minutes.
   The camera is then left alone until it has slept.
 - It is off after a restart of Home Assistant.
+
+### Wake up
+
+A `button`: wakes the camera. It is there only if you turn on **Wake the
+camera from Home Assistant** in the camera's options, and needs a rule
+in your router: see the
+[README](README.md#waking-a-camera-from-home-assistant).
+
+- **Unavailable** while the camera is not connected to Home Assistant.
+  After a restart that can last until the camera next wakes by itself.
+- The camera answers 4 to 5 seconds after the press, takes a
+  **Picture**, reports its battery and goes back to sleep, unless **Keep
+  awake** is on or someone looks at the video.
+- If the camera does not wake within 9 seconds, the press fails, and an
+  automation that pressed the button stops there.
+- It does not turn **Motion** on.
 
 ### Battery and Charging
 
@@ -176,6 +200,28 @@ actions:
   - action: switch.turn_on
     target:
       entity_id: switch.camera_porch_keep_awake
+mode: single
+```
+
+### Take a picture every morning
+
+For a camera that can be [woken](#wake-up).
+
+```yaml
+alias: Take a picture of the porch every morning
+triggers:
+  - trigger: time
+    at: "08:00:00"
+actions:
+  - action: button.press
+    target:
+      entity_id: button.camera_porch_wake_up
+  - delay: 3
+  - action: image.snapshot
+    target:
+      entity_id: image.camera_porch_picture
+    data:
+      filename: /media/porch-morning.jpg
 mode: single
 ```
 

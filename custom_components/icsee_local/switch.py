@@ -1,6 +1,6 @@
 """The switch "Keep awake" of a camera's device.
 
-It does not wake the camera: nothing on the local network is known to do that. While it is on, the
+It does not wake the camera: "Wake up" does, where that is set up (button.py). While it is on, the
 next time the camera wakes it is kept awake, so that there is time to look at its video. That uses
 the battery up, so the switch turns itself off after the camera was kept awake for a few minutes
 (watcher.HOLD_LIMIT). It is off after a restart.

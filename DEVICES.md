@@ -26,6 +26,7 @@ A solar camera with a battery, made by XiongMai (`XM530V200`), firmware
 | Sound | G.711 A-law, 8 kHz |
 | RTSP | No |
 | Web page | Port 80, only while awake; not used |
+| Waking it | Over the connection it keeps to the maker's server on TCP port 6612, see [HOW_IT_WORKS.md](HOW_IT_WORKS.md#waking-a-camera). It says that it is awake after 0.4 to 0.6 s, and its port is open after 4.0 to 5.1 s |
 
 ## What was tested, and how
 
@@ -50,6 +51,24 @@ reported no motion in any of the six after it was added. Since 0.1.2 a
 wake-up counts as one: **Motion** then turned on at six wake-ups out of
 six, 0.5 to 1.1 seconds after the camera was noticed.
 
+**Waking a real camera**, with the integration's own code in a test
+program, behind a router that redirected the camera's connection:
+
+- it woke three times out of three when Home Assistant's side asked for
+  it, took a new picture, and no motion was told;
+- it woke once out of once when it was opened in the iCSee app, through
+  the integration, and no motion was told;
+- it said that it was awake in five wake-ups out of five during which
+  it was connected, 3.4 to 3.8 seconds before its port opened. One of
+  them was a motion;
+- with an empty key it slept on;
+- after the connection had been closed on Home Assistant's side it did
+  not connect again while it slept, for the 3 minutes it was watched,
+  and did when it next woke.
+
+What a real camera and the maker's server sent in two recordings comes
+out of the integration's reader unchanged.
+
 **With the recorded video of a real camera**, replayed by a simulated
 one: both streams through the integration's video server, read by
 `ffmpeg`.
@@ -62,6 +81,8 @@ one: both streams through the integration's video server, read by
 
 **Not tried yet:**
 
+- **Wake up**, and opening the video of a sleeping camera, inside Home
+  Assistant with a real camera;
 - the videos of a real camera in Home Assistant's players;
 - **Reconfigure** on a real camera;
 - how a camera reports a motion while a connection is held for longer;
@@ -81,6 +102,7 @@ For an untested camera to work, it has to do what this one does:
 | It takes a picture on request (`OPSNAP`) | **Picture** stays unknown |
 | It reports its battery (`Dev.ElectCapacity`) | **Battery** and **Charging** stay unknown |
 | Its video is H.264 or H.265 | **Low** and **High** do not play |
+| It keeps a connection to the maker on TCP port 6612 | It cannot be [woken from Home Assistant](README.md#waking-a-camera-from-home-assistant). Everything else works |
 
 A camera of the iCSee app that is always on, with a power supply, is
 awake all the time for this integration: it would be visited once, at

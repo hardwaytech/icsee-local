@@ -25,6 +25,7 @@ if "icsee_local" not in sys.modules:
     package.__path__ = [COMPONENT]
     sys.modules["icsee_local"] = package
 dvrip = importlib.import_module("icsee_local.dvrip")
+heartbeat = importlib.import_module("icsee_local.heartbeat")
 
 HOST = "127.0.0.1"
 SERIAL = "0a00test00cam01"
@@ -77,7 +78,7 @@ class FakeCamera:
     def __init__(self, *, serial=SERIAL, user=USER, password=PASSWORD, model=MODEL, firmware=FIRMWARE, alarm="PIRAlarm",
                  alarm_after=0.05, percent=83, electable=1, answer_login=True, answer_report=True,
                  report_in_answer=False, pictures=True, answer_picture=True,
-                 login_code=None, claim_code=100, video=None):
+                 login_code=None, claim_code=100, video=None, maker="203.0.113.5"):
         self.serial, self.user, self.password = serial, user, password
         self.model, self.firmware = model, firmware
         self.alarm, self.alarm_after = alarm, alarm_after      # alarm=None: it does not say why it woke
@@ -87,6 +88,7 @@ class FakeCamera:
         self.report_in_answer = report_in_answer               # the battery comes in the answer, not after it
         self.login_code, self.claim_code = login_code, claim_code
         self.video = film() if video is None else video
+        self.maker = maker                                     # the maker's server it says it talks to
         self.port = None
         self._soon = []                                        # alarms that are still to come
         self.logins = self.refused = self.pictures_taken = self.connections = 0
@@ -184,6 +186,11 @@ class FakeCamera:
         elif message == dvrip.SYSTEM_INFO:
             self._send(writer, message + 1, {"Name": "SystemInfo", "Ret": 100, "SystemInfo": {
                 "SerialNo": self.serial, "DeviceModel": self.model, "SoftWareVersion": self.firmware}})
+        elif message == dvrip.READ_SETTING:
+            name = request["Name"]
+            known = {dvrip.HEARTBEAT: {"HeartBeatServIp": self.maker}}
+            self._send(writer, message + 1, {"Name": name, "Ret": 100, name: known[name]} if name in known
+                       else {"Name": name, "Ret": 607})
         elif message == dvrip.ALARM_SUBSCRIBE:
             self._send(writer, message + 1, {"Name": "", "Ret": 100})
             self._subscribed.append(writer)
@@ -218,3 +225,137 @@ class FakeCamera:
                 self._send(writer, dvrip.VIDEO_DATA, packet)
                 await writer.drain()
             began += lasts
+
+
+class FakeChip:
+    """The network chip of a camera: what holds the connection over which it is woken.
+
+    Told to wake with the key it gave, it says that it is awake, opens the camera's port a moment
+    later, closes its connection and makes a new one with another key, as the real one was seen to do."""
+
+    def __init__(self, camera=None, serial=SERIAL, opens_after=0.05):
+        self.serial, self.camera, self.opens_after = serial.encode().ljust(16, b"\x00"), camera, opens_after
+        self.keys = []
+        self.heard = []                      # every message it was sent
+        self.woken = self.ignored = 0
+        self.deaf = False
+        self.reader = self.writer = None
+        self._tasks = set()
+
+    async def connect(self, port, asleep=True):
+        self.port = port
+        self.reader, self.writer = await asyncio.open_connection(HOST, port)
+        self.keys.append(b"@xm" + os.urandom(10).replace(b"\x00", b"\x01") + bytes(3))
+        self.writer.write(heartbeat.pack(b"M1GQ", self.serial * 2 + self.keys[-1]))
+        where = b"203.0.113.77".ljust(40, b"\x00")
+        self.writer.write(heartbeat.pack(b"M1RQ", self.serial * 2 + where))
+        self.say(asleep)
+        self._later(self._listen(self.reader, self.keys[-1]))
+        return self
+
+    def say(self, asleep):
+        numbers = b"".join(number.to_bytes(4, "little") for number in (70, 90, 2, 0 if asleep else 20))
+        self.writer.write(heartbeat.pack(b"M1HB", self.serial + numbers + bytes(18),
+                                         b"0000" + (b"\x00\x00" if asleep else b"\x01\x00")))
+
+    def _later(self, work):
+        task = asyncio.create_task(work)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _listen(self, reader, key):
+        messages = heartbeat.Reader()
+        try:
+            while data := await reader.read(4096):
+                for message in messages.feed(data):
+                    self.heard.append(message.raw)
+                    if message.tag != b"M1WQ" or self.deaf:
+                        continue
+                    if message.body == key:
+                        self.woken += 1
+                        self._later(self.wake())
+                    else:
+                        self.ignored += 1
+        except OSError:
+            pass
+
+    async def wake(self):
+        """The camera wakes: it was told to, or something moved in front of it."""
+        self.say(asleep=False)
+        await asyncio.sleep(self.opens_after)
+        if self.camera:
+            await self.camera.wake()
+        self.writer.close()
+        await self.connect(self.port, asleep=False)
+
+    async def sleep(self):
+        """The camera goes back to sleep."""
+        if self.camera:
+            await self.camera.sleep()
+        self.say(asleep=True)
+
+    async def close(self):
+        for task in list(self._tasks):
+            task.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+        if self.writer:
+            self.writer.close()
+
+
+class FakeMaker:
+    """The server of the maker that wakes a camera for the app."""
+
+    def __init__(self, answers_after=0.0):
+        self.answers_after = answers_after
+        self.said = b""                      # everything it was sent, over every connection
+        self.said_first = b""                # and what of it came before it had answered
+        self.connections = 0
+        self.key = self._writer = None
+        self.port = 0
+
+    async def start(self):
+        self._server = await asyncio.start_server(self._serve, HOST, self.port)
+        self.port = self._server.sockets[0].getsockname()[1]
+        return self
+
+    async def _serve(self, reader, writer):
+        self.connections += 1
+        self._writer, messages = writer, heartbeat.Reader()
+        try:
+            while data := await reader.read(4096):
+                self.said += data
+                for message in messages.feed(data):
+                    serial = message.body[:16]
+                    if message.tag == b"M1GQ":
+                        self.key = message.body[32:48]
+                        await asyncio.sleep(self.answers_after)
+                        self.said_first = self.said
+                        every = (120).to_bytes(8, "little")
+                        writer.write(heartbeat.pack(b"M1GP", serial + every + b"Success OK" + bytes(2)))
+                    elif message.tag == b"M1RQ":
+                        writer.write(heartbeat.pack(b"M1RP", serial + bytes(4) + b"Success OK" + bytes(6)))
+        except OSError:
+            pass
+        finally:
+            if self._writer is writer:
+                self._writer = None
+            writer.close()
+
+    @property
+    def connected(self):
+        return self._writer is not None
+
+    def send(self, data):
+        self._writer.write(data)
+
+    def wake(self):
+        """Somebody opens the camera in the app."""
+        self.send(heartbeat.pack(b"M1WQ", self.key))
+
+    def hang_up(self):
+        self._writer.close()
+
+    async def stop(self):
+        self._server.close()
+        if self._writer:
+            self._writer.close()

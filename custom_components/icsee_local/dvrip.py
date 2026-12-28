@@ -7,6 +7,8 @@ body. A body is JSON, except for pictures and video. The answer to message N is 
     1000  login. The password is never sent: a digest of it is (password_digest)
     1006  keep-alive, for as long as a connection is held
     1020  what the camera is: SystemInfo
+    1042  read a setting; the one that is read is the address of the server the camera talks to while
+          it sleeps (heartbeat.py)
     1410  start a video stream; 1412 carries it; 1413 asks for it first
     1500  subscribe to alarms; 1504 is an alarm, sent by the camera when it has one
     1560  take a picture; the answer is a JPEG
@@ -39,6 +41,7 @@ MAX_BODY = 1 << 21
 LOGIN = 1000
 KEEP_ALIVE = 1006
 SYSTEM_INFO = 1020
+READ_SETTING = 1042
 VIDEO_START = 1410
 VIDEO_DATA = 1412
 VIDEO_CLAIM = 1413
@@ -52,6 +55,8 @@ REFUSED = (106, 203, 204, 205, 206)       # wrong user or password, or the accou
 
 BATTERY = "Dev.ElectCapacity"
 BATTERY_REPORT = 5                        # which of the camera's reports is the battery's
+
+HEARTBEAT = "NetWork.HeartBeatServCfg"
 
 ANSWER_TIMEOUT = 4.0
 KEEP_ALIVE_EVERY = 8.0                    # the camera asks for one every 30 s
@@ -351,6 +356,13 @@ class Session:
         answer = await self.ask(REPORT, {"Name": "OPTUpData", "OPTUpData": {"UpLoadDataType": BATTERY_REPORT}})
         if self._on_battery and (battery := battery_of(unpack(answer))):     # it is in the answer itself
             self._on_battery(battery)
+
+    async def heartbeat_address(self) -> str | None:
+        """The server of the maker the camera keeps a connection to while it sleeps. It is another
+        one after most wake-ups."""
+        told = unpack(await self.ask(READ_SETTING, {"Name": HEARTBEAT})).get(HEARTBEAT)
+        address = told.get("HeartBeatServIp") if isinstance(told, dict) else None
+        return address if isinstance(address, str) else None
 
     async def picture(self, timeout: float | None = None) -> bytes | None:
         """A picture the camera takes now, as a JPEG. None when it sends something else."""

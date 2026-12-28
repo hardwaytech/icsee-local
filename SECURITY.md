@@ -30,7 +30,9 @@ described in [HOW_IT_WORKS.md](HOW_IT_WORKS.md#security-model). In
 short:
 
 - it opens no port on your network and makes no connection to the
-  internet;
+  internet, unless you turn on waking a camera: then it listens on TCP
+  port 6612, and passes on what the camera and its maker's server say
+  to each other;
 - it does not encrypt what the cameras send, because the cameras do
   not, and that includes a login that can be recorded and used again;
 - it stores each camera's password the way Home Assistant stores every

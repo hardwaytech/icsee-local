@@ -6,15 +6,21 @@ makes its entry. "Reconfigure" on a camera's entry changes the three. Each camer
 one device.
 
 These cameras sleep almost always and answer nothing while they do. watcher.py tries the port of
-each one twice a second; a port that opens means the camera woke, and a short visit then reads
-why, takes a picture and reads the battery. Its video can be opened while it is awake, and is handed
-to Home Assistant's players by a small server on localhost (rtsp.py).
+each one twice a second, unless the camera says itself when it wakes (see below); a port that opens
+means the camera woke, and a short visit then reads why, takes a picture and reads the battery. Its
+video can be opened while it is awake, and is handed to Home Assistant's players by a small server on
+localhost (rtsp.py).
+
+A sleeping camera can be woken from Home Assistant if the user turns that on in the camera's options
+and has the router send the camera's own connection here (heartbeat.py). Over it the camera also says
+when it wakes and falls asleep. Nothing else needs it.
 
 A camera's device has: Motion, Awake and Charging (binary_sensor.py), Battery, Last motion, Last
 wake-up and IP (sensor.py), its last picture (image.py), its two video streams, Low and High
-(camera.py), and the switch Keep awake (switch.py). Its serial number, model and firmware are the
-device's own details, which Home Assistant shows as "Device info". The device is named after the
-entry, and the other way round: renaming either renames both.
+(camera.py), the switch Keep awake (switch.py), and, with that option, the button Wake up (button.py).
+Its serial number, model and firmware are the device's own details, which Home Assistant shows as
+"Device info". The device is named after the entry, and the other way round: renaming either renames
+both.
 
 Nothing of a camera is ever changed: no setting is written to it.
 """
@@ -33,7 +39,19 @@ from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.typing import ConfigType
 
-from .const import CONF_HOST, CONF_PASSWORD, CONF_SERIAL, CONF_USER, DOMAIN, SIGNAL, SIGNAL_MOTION, camera_key
+from . import heartbeat
+from .const import (
+    CONF_HOST,
+    CONF_MAKER,
+    CONF_PASSWORD,
+    CONF_SERIAL,
+    CONF_USER,
+    DOMAIN,
+    OPTION_WAKE,
+    SIGNAL,
+    SIGNAL_MOTION,
+    camera_key,
+)
 from .dvrip import STREAMS
 from .rtsp import Server
 from .video import Viewer
@@ -43,7 +61,8 @@ _LOGGER = logging.getLogger(__name__)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.CAMERA, Platform.IMAGE, Platform.SENSOR, Platform.SWITCH]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.CAMERA, Platform.IMAGE, Platform.SENSOR,
+             Platform.SWITCH]
 MANUFACTURER = "XiongMai (iCSee)"
 
 # A camera locks its account after a few wrong logins in a row. A login a camera refused while it was
@@ -54,11 +73,13 @@ MAX_REFUSALS = 3
 
 
 class Hub:
-    """What the entries share: the video server, and the logins that were refused."""
+    """What the entries share: the video server, the one the cameras that can be woken connect to, and
+    the logins that were refused."""
 
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
         self.server = Server(self._find_video)
+        self.heartbeat = heartbeat.Server()
         self.watches: dict[str, Watch] = {}            # by the camera's key
         self.met: dict[str, Met] = {}                  # serial: what "Add device" just learned of a camera
         self._words: dict[str, str] = {}               # camera's key: the random word in its video's address
@@ -75,6 +96,25 @@ class Hub:
         word, _, stream = path.partition("/")
         watch = next((self.watches.get(key) for key, known in self._words.items() if known == word), None)
         return await watch.video(stream) if watch and stream in STREAMS else None
+
+    # ------------------------------------------------------------ waking a camera
+
+    async def expect(self, entry: ConfigEntry, watch: Watch) -> None:
+        """Be there for the connection of this camera, over which it can be woken."""
+        line = heartbeat.Line(entry.data[CONF_SERIAL], entry.title, entry.data.get(CONF_MAKER))
+        line.on_change = lambda: self.changed(entry)
+        line.on_address = lambda address: self._maker_moved(entry, address)
+        try:
+            await self.heartbeat.add(line)
+        except OSError as error:
+            _LOGGER.error("Port %d, over which cameras are woken, could not be opened (%s). Camera %s cannot be woken "
+                          "from Home Assistant. Everything else works", self.heartbeat.port, error, entry.title)
+        watch.line = line
+
+    @callback
+    def _maker_moved(self, entry: ConfigEntry, address: str) -> None:
+        """Kept over a restart: the camera only tells it while it is awake."""
+        self.hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_MAKER: address})
 
     # ------------------------------------------------------------ what a watch says
 
@@ -176,6 +216,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def stop(_event) -> None:
         renamed()
         await asyncio.gather(*(watch.stop() for watch in hub.watches.values()))
+        await hub.heartbeat.stop()
         await hub.server.stop()
 
     hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop)
@@ -190,6 +231,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if met := hub.met.pop(data[CONF_SERIAL], None):      # it was added or reconfigured a moment ago
         watch.begin_with(met)
     hub.watches[camera_key(entry)] = watch
+    if entry.options.get(OPTION_WAKE):
+        await hub.expect(entry, watch)
     hub.describe(entry)
     entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -198,10 +241,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """The entry was renamed: its device and the log follow."""
+    """The entry was renamed: its device and the log follow. Or its option was changed."""
     hub: Hub = hass.data[DOMAIN]
     if watch := hub.watches.get(camera_key(entry)):
         watch.rename(entry.title)
+        if (watch.line is not None) != bool(entry.options.get(OPTION_WAKE)):
+            hass.config_entries.async_schedule_reload(entry.entry_id)
     hub.describe(entry)
 
 
@@ -209,6 +254,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hub: Hub = hass.data[DOMAIN]
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
-    await hub.watches.pop(camera_key(entry)).stop()
+    watch = hub.watches.pop(camera_key(entry))
+    await watch.stop()
+    if watch.line:
+        await hub.heartbeat.remove(watch.line)
     hub.forget(entry)
     return True
