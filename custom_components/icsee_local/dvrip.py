@@ -53,12 +53,15 @@ REPORT = 1610
 OK = (100, 515)
 REFUSED = (106, 203, 204, 205, 206)       # wrong user or password, or the account is locked
 
+JPEG = b"\xff\xd8"                        # how one begins
+
 BATTERY = "Dev.ElectCapacity"
 BATTERY_REPORT = 5                        # which of the camera's reports is the battery's
 
 HEARTBEAT = "NetWork.HeartBeatServCfg"
 
 ANSWER_TIMEOUT = 4.0
+SLOW_TIMEOUT = 8.0                        # the same, while a picture is still on its way: what follows waits for it
 KEEP_ALIVE_EVERY = 8.0                    # the camera asks for one every 30 s
 SILENCE = 25.0                            # a camera that sent nothing for this long is gone
 
@@ -223,14 +226,19 @@ class Session:
     on_alarm(event)       the camera reported this alarm (its start; the end is not told)
     on_battery(battery)   the camera reported its battery; only after report_battery()
     on_frame(frame)       a frame of the video; only after start_video()
+    on_picture(jpeg)      a picture came after picture() had stopped waiting for it: over a weak Wi-Fi
+                          link one takes seconds
     """
 
     def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *,
                  on_alarm: Callable[[str], None] | None = None,
                  on_battery: Callable[[Battery], None] | None = None,
-                 on_frame: Callable[[Frame], None] | None = None) -> None:
+                 on_frame: Callable[[Frame], None] | None = None,
+                 on_picture: Callable[[bytes], None] | None = None) -> None:
         self._reader, self._writer = reader, writer
         self._on_alarm, self._on_battery, self._on_frame = on_alarm, on_battery, on_frame
+        self._on_picture = on_picture
+        self.owes_picture = False                     # it was asked for one, and has not answered yet
         self._session = self._number = 0
         self._asking = asyncio.Lock()                 # one request at a time, each after the last one's answer
         self._awaited: tuple[tuple[int, ...], asyncio.Future] | None = None
@@ -266,6 +274,10 @@ class Session:
                 elif self._awaited and message in self._awaited[0]:
                     if not self._awaited[1].done():
                         self._awaited[1].set_result(body)
+                elif message == PICTURE + 1:
+                    self.owes_picture = False
+                    if self._on_picture and body.startswith(JPEG):
+                        self._on_picture(body)
                 elif self._on_battery and BATTERY.encode() in body[:200]:
                     battery = battery_of(unpack(body))
                     if battery:
@@ -317,7 +329,8 @@ class Session:
             self._awaited = (answers or (message + 1,), answer)
             try:
                 self._send(message, data)
-                return await asyncio.wait_for(answer, timeout or ANSWER_TIMEOUT)
+                return await asyncio.wait_for(
+                    answer, timeout or (SLOW_TIMEOUT if self.owes_picture else ANSWER_TIMEOUT))
             except asyncio.TimeoutError:
                 raise ProtocolError("it did not answer in time") from None
             finally:
@@ -365,9 +378,14 @@ class Session:
         return address if isinstance(address, str) else None
 
     async def picture(self, timeout: float | None = None) -> bytes | None:
-        """A picture the camera takes now, as a JPEG. None when it sends something else."""
-        body = await self.ask(PICTURE, {"Name": "OPSNAP", "OPSNAP": {"Channel": 0}}, timeout=timeout)
-        return body if body.startswith(b"\xff\xd8") else None
+        """A picture the camera takes now, as a JPEG. None when it sends something else. One that takes
+        longer than `timeout` is not lost: it goes to on_picture()."""
+        try:
+            body = await self.ask(PICTURE, {"Name": "OPSNAP", "OPSNAP": {"Channel": 0}}, timeout=timeout)
+        except ProtocolError:
+            self.owes_picture = True
+            raise
+        return body if body.startswith(JPEG) else None
 
     async def start_video(self, stream: str) -> None:
         """Start "low" or "high". One stream per connection."""

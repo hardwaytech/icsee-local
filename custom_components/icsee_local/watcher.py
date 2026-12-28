@@ -19,11 +19,16 @@ The visit:
        automation that starts with the motion finds the picture there. A wake-up is a motion: a
        camera that was watched for two weeks sent an alarm in only one wake-up out of five, although
        it is its motion sensor that wakes it. The iCSee app wakes a camera too, and nothing the
-       camera says tells the two apart
+       camera says tells the two apart. So the motion is told, without a picture, even when the
+       visit does not get this far
     3. a subscription to its alarms. The camera sends its motion alarm, if it does, 1.4 s after the
        port opened in the middle, 2.9 s at most, and only to whoever is subscribed by then
     4. its battery
     5. the connection is closed 3 s after the port opened, or 2 s after a motion
+
+Over a weak Wi-Fi link the picture takes seconds, and what is asked after it waits for it. It is kept
+when it comes late, and a visit stays for it, but no longer than LATE_PICTURE: a camera is awake for
+those seconds anyway.
 
 A connection keeps a camera awake and uses up its battery, so none is held for longer than that,
 unless someone wants the camera awake: "Keep awake" is on, or somebody is looking at its video.
@@ -61,6 +66,7 @@ FIRST_PICTURE = 1.5       # how long the picture of a wake-up may hold up the ne
 WAKE_GAP = 5.0            # a single try fails now and then during a wake-up: asleep is this long without an answer
 ALARM_WAIT = 3.0          # how long after the port opened a visit waits for the motion alarm
 LINGER = 2.0              # how long after a motion, so that an automation can still turn "Keep awake" on
+LATE_PICTURE = 8.0        # how long after the port opened a visit waits for a picture that is still on its way
 FEED_LINGER = 5.0         # a video nobody looks at is kept this long, for a player that comes back
 HOLD_LIMIT = 300.0        # the longest a camera is kept awake in one go
 SAME_ALARM = 1.0          # the same alarm, told over several connections
@@ -403,12 +409,25 @@ class Watch:
     async def _enter(self, opened: tuple, moved_at: float | None = None, **handlers) -> Session:
         """Log in over a connection just opened, once, and make sure it is the right camera.
         `moved_at`: it woke by itself, so there was a motion, which is told here with a picture."""
+        loop = asyncio.get_running_loop()
         picture = None
-        session = Session(*opened, on_alarm=self._alarm, on_battery=self._told_battery, **handlers)
+
+        def late(data: bytes) -> None:
+            """The picture of the wake-up, after it was not waited for any more. One that comes later
+            still is not of the motion: somebody looks at the camera."""
+            nonlocal picture
+            if moved_at is None or picture or loop.time() - moved_at > LATE_PICTURE:
+                return
+            picture = Picture(data, datetime.now(UTC))
+            if self._woken == moved_at:                # the motion was told already
+                self.picture = self.motion_picture = picture
+                self._on_change()
+
+        session = Session(*opened, on_alarm=self._alarm, on_battery=self._told_battery, on_picture=late, **handlers)
         try:
             await session.login(self.camera.user, self.camera.password)
             if moved_at is not None:
-                picture = await self._first_picture(session)
+                picture = await self._first_picture(session)      # or late() has it, from here on
             about = await session.about()
             if self.camera.serial and about.serial != self.camera.serial:
                 self.problem = OTHER_CAMERA
@@ -433,6 +452,9 @@ class Watch:
         except BaseException as error:
             await session.close()
             if isinstance(error, ProtocolError) and not self.problem:
+                if moved_at is not None and self._woken != moved_at:
+                    self._woken = moved_at
+                    self._motion(WAKE_UP)
                 self._failures += 1
                 if self._failures >= MAX_FAILURES:
                     self._failures = 0
@@ -458,7 +480,8 @@ class Watch:
                 with contextlib.suppress(ProtocolError):
                     self.line.set_address(await session.heartbeat_address())
             while session.alive:
-                until = max(opened_at + ALARM_WAIT, self._moved + LINGER)
+                until = max(opened_at + ALARM_WAIT, self._moved + LINGER,
+                            opened_at + LATE_PICTURE if moved and session.owes_picture else 0.0)
                 if loop.time() >= until:
                     break
                 with contextlib.suppress(asyncio.TimeoutError):

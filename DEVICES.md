@@ -78,6 +78,12 @@ program, behind a router that redirected the camera's connection:
 - the maker's server it talks to was another one in 7 of 9 readings of
   the camera's setting in one evening.
 
+**Over a weak Wi-Fi link** (-72 dBm), version 0.2.1: the picture did not
+arrive within the 1.5 seconds it was waited for at 7 motions out of 14,
+and at 3 more wake-ups no motion was told. Later versions wait longer
+and tell the motion in any case. That was tried against the simulated
+camera only.
+
 What a real camera and the maker's server sent in two recordings comes
 out of the integration's reader unchanged.
 

@@ -370,6 +370,7 @@ address before the connection gets to Home Assistant.
 | **Motion** turns on and nobody was there | The iCSee app opened the camera (unless it can be [woken from Home Assistant](#waking-a-camera-from-home-assistant)), or its motion sensor saw something warm, such as an animal | Lower the sensitivity of the motion sensor in the iCSee app, if your camera has that setting |
 | **Low** and **High** show a still picture | The camera is asleep | See [Looking at the video](#looking-at-the-video) |
 | The video of a camera that is awake does not start | The browser cannot play H.265, or the player was open before the camera woke | Close the player and open it again; try another browser |
+| **Motion** turns on seconds late, or without a new **Motion picture** | The camera's Wi-Fi is weak, and the picture takes too long to arrive | Look at the camera's signal in your router. Move the access point or the camera's antenna, or add an access point closer to it |
 | **Motion picture** is unknown after a restart | The picture is kept in memory | It is back at the next motion |
 
 ## Limitations

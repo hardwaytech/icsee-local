@@ -77,14 +77,17 @@ def film(seconds=2.0, rate=12):
 class FakeCamera:
     def __init__(self, *, serial=SERIAL, user=USER, password=PASSWORD, model=MODEL, firmware=FIRMWARE, alarm="PIRAlarm",
                  alarm_after=0.05, percent=83, electable=1, answer_login=True, answer_report=True,
-                 report_in_answer=False, pictures=True, answer_picture=True,
+                 report_in_answer=False, pictures=True, answer_picture=True, picture_takes=0.0, in_turn=True,
+                 answer_info=True,
                  login_code=None, claim_code=100, video=None, maker="203.0.113.5"):
         self.serial, self.user, self.password = serial, user, password
         self.model, self.firmware = model, firmware
         self.alarm, self.alarm_after = alarm, alarm_after      # alarm=None: it does not say why it woke
         self.percent, self.electable = percent, electable
         self.answer_login, self.answer_report, self.pictures = answer_login, answer_report, pictures
-        self.answer_picture = answer_picture
+        self.answer_picture, self.answer_info = answer_picture, answer_info
+        self.picture_takes = picture_takes                     # over a weak Wi-Fi link: seconds until a picture is there
+        self.in_turn = in_turn                                 # and whatever is asked after it waits for it
         self.report_in_answer = report_in_answer               # the battery comes in the answer, not after it
         self.login_code, self.claim_code = login_code, claim_code
         self.video = film() if video is None else video
@@ -160,6 +163,8 @@ class FakeCamera:
                     self._send(writer, message + 1, {"Ret": 100})
                     playing.append(asyncio.create_task(self._play(writer)))
                 else:
+                    if message == dvrip.PICTURE and self.picture_takes and self.in_turn:
+                        await asyncio.sleep(self.picture_takes)
                     self._answer(writer, message, request)
                 await writer.drain()
         except (asyncio.IncompleteReadError, OSError):
@@ -183,7 +188,7 @@ class FakeCamera:
             self.refused += not right
             writer.logged_in = code == 100
             self._send(writer, message + 1, {"AliveInterval": 30, "Ret": code, "SessionID": "0x0000002A"})
-        elif message == dvrip.SYSTEM_INFO:
+        elif message == dvrip.SYSTEM_INFO and self.answer_info:
             self._send(writer, message + 1, {"Name": "SystemInfo", "Ret": 100, "SystemInfo": {
                 "SerialNo": self.serial, "DeviceModel": self.model, "SoftWareVersion": self.firmware}})
         elif message == dvrip.READ_SETTING:
@@ -198,7 +203,12 @@ class FakeCamera:
                 self._soon.append(asyncio.get_running_loop().call_later(self.alarm_after, self.move, self.alarm))
         elif message == dvrip.PICTURE and self.answer_picture:
             self.pictures_taken += 1
-            self._send(writer, message + 1, jpeg(self.pictures_taken) if self.pictures else {"Ret": 103})
+            answer = jpeg(self.pictures_taken) if self.pictures else {"Ret": 103}
+            if self.picture_takes and not self.in_turn:
+                loop = asyncio.get_running_loop()
+                self._soon.append(loop.call_later(self.picture_takes, self._send, writer, message + 1, answer))
+            else:
+                self._send(writer, message + 1, answer)
         elif message == dvrip.REPORT and self.answer_report:
             if self.report_in_answer:
                 self.tell_battery(writer, message + 1)

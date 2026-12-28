@@ -15,7 +15,7 @@ watcher = importlib.import_module("icsee_local.watcher")
 
 # The waits of the real thing, made short.
 QUICK = {"PROBE_TIMEOUT": 0.2, "PROBE_EVERY": 0.02, "WAKE_GAP": 0.15, "ALARM_WAIT": 0.3, "LINGER": 0.1,
-         "FEED_LINGER": 0.1, "SAME_ALARM": 0.05}
+         "FEED_LINGER": 0.1, "SAME_ALARM": 0.05, "LATE_PICTURE": 1.0}
 
 
 class SteadyTest(unittest.TestCase):
@@ -142,6 +142,78 @@ class WatchTest(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda: self.motions)
         self.assertLess(asyncio.get_running_loop().time() - began, 1.0)
         self.assertEqual((self.shown, watch.picture, watch.motion_picture), ([False], None, None))
+
+    async def test_a_picture_that_comes_late_is_there_when_the_motion_is_told(self):
+        """Over a weak Wi-Fi link a picture takes seconds, and the answers behind it wait for it."""
+        self.change("FIRST_PICTURE", 0.1)
+        self.change("ANSWER_TIMEOUT", 0.15, dvrip)
+        camera = await self.camera(alarm=None, picture_takes=0.4)
+        watch = self.watch()
+        await camera.wake()
+        await self.until(lambda: self.motions and camera.held == 0)
+        self.assertEqual((self.motions, self.shown), ([watcher.WAKE_UP], [True]))
+        self.assertIs(watch.picture, watch.motion_picture)
+        self.assertEqual((camera.logins, camera.pictures_taken), (1, 1))
+
+    async def test_a_picture_that_comes_after_the_motion_was_told_is_waited_for_and_shown(self):
+        self.change("FIRST_PICTURE", 0.1)
+        camera = await self.camera(alarm=None, picture_takes=0.6, in_turn=False)      # later than ALARM_WAIT
+        watch = self.watch()
+        await camera.wake()
+        await self.until(lambda: self.motions)
+        self.assertEqual((self.shown, watch.motion_picture), ([False], None))
+        await self.until(lambda: watch.motion_picture)
+        self.assertIs(watch.picture, watch.motion_picture)
+        began = asyncio.get_running_loop().time()
+        await self.until(lambda: camera.held == 0)
+        self.assertLess(asyncio.get_running_loop().time() - began, 0.3)                # and then it is let go at once
+        self.assertEqual((self.motions, camera.logins), ([watcher.WAKE_UP], 1))
+
+    async def test_a_picture_that_never_comes_is_not_waited_for_without_a_limit(self):
+        self.change("FIRST_PICTURE", 0.1)
+        self.change("LATE_PICTURE", 0.5)
+        camera = await self.camera(alarm=None, answer_picture=False)
+        self.watch()
+        began = asyncio.get_running_loop().time()
+        await camera.wake()
+        await self.until(lambda: self.motions and camera.held == 0)
+        self.assertLess(asyncio.get_running_loop().time() - began, 0.9)
+
+    async def test_a_late_picture_of_another_camera_is_thrown_away(self):
+        self.change("FIRST_PICTURE", 0.1)
+        camera = await self.camera(serial=OTHER_SERIAL, picture_takes=0.3)
+        watch = self.watch()
+        await camera.wake()
+        await self.until(lambda: watch.problem and camera.held == 0)
+        self.assertEqual((self.motions, watch.picture, watch.motion_picture), ([], None, None))
+
+    async def test_a_late_picture_somebody_asked_for_is_not_the_one_of_the_motion(self):
+        self.change("ANSWER_TIMEOUT", 0.1, dvrip)
+        camera = await self.camera(alarm=None)
+        watch = self.watch()
+        watch.set_keep_awake(True)
+        await camera.wake()
+        await self.until(lambda: watch._hold)
+        of_motion, camera.picture_takes, camera.in_turn = watch.motion_picture, 0.3, False
+        self.change("FRESH", 0.0)
+        await watch.current_picture()
+        await asyncio.sleep(0.4)
+        self.assertEqual(camera.pictures_taken, 2)
+        self.assertIs(watch.motion_picture, of_motion)
+
+    async def test_a_wake_up_is_a_motion_although_the_visit_did_not_work(self):
+        self.change("ANSWER_TIMEOUT", 0.1, dvrip)
+        for silent in ({"answer_login": False}, {"answer_info": False}):
+            with self.subTest(silent):
+                self.motions.clear()
+                camera = await self.camera(**silent)
+                watch = self.watch()
+                await camera.wake()
+                await self.until(lambda: self.motions)
+                await asyncio.sleep(0.2)
+                self.assertEqual((self.motions, camera.logins), ([watcher.WAKE_UP], 1))      # and it is left alone
+                self.assertIsNone(watch.motion_picture)      # nobody said whose picture it is
+                await watch.stop()
 
     async def test_a_wake_up_with_a_motion_is_read_in_one_login_and_the_camera_let_go(self):
         camera = await self.camera()

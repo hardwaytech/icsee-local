@@ -64,6 +64,9 @@ taken.
   [woken](#wake-up), a wake-up that somebody asked for does not change
   it. Neither does looking at the video. **Low** and **High** show the
   picture of those.
+- **Over a weak Wi-Fi link it can take seconds to arrive.** **Motion**
+  then waits for it, or turns on first and the picture follows. It is
+  waited for until 8 seconds after the camera woke.
 - It is kept in memory, one per camera, and unknown after a restart
   until the next motion. `image.snapshot` saves it to a file.
 - Until version 0.2.0 it was called **Picture**, and changed at every
@@ -157,6 +160,13 @@ for 2 more seconds. The camera goes back to sleep soon after the last
 connection is closed: in the two cases that were measured, at once and
 after 1.6 seconds.
 
+These are the times over a good Wi-Fi link. Over a weak one the picture
+takes longer, and everything after it waits: with a signal of -72 dBm,
+**Motion** came 2 to 3 seconds after the camera woke. Home Assistant
+then hangs up as soon as it has the picture, and after 8 seconds at the
+latest. If the camera stops answering in the middle of it, **Motion**
+turns on all the same, without a new picture.
+
 The seconds are counted from when the camera first answers. Before that
 it has to start up, and how long that takes after something moved was
 not measured.
@@ -165,8 +175,9 @@ not measured.
 
 ### Send the picture of a motion
 
-The picture of the motion is there when **Motion** turns on, so the
-automation uses it at once.
+The picture of the motion is normally there when **Motion** turns on,
+so the automation uses it at once. If the camera's Wi-Fi is weak, have
+the automation wait a few seconds for **Motion picture** to change.
 
 ```yaml
 alias: Send a picture when something moves on the porch
