@@ -46,7 +46,7 @@ of a motion.
 
 **The integration itself on a real camera**, version 0.1.1 in Home
 Assistant 2026.11.0, over seven wake-ups: adding the camera, **Awake**,
-**Picture**, **Battery**, **Charging** and **Keep awake**. The camera
+its picture, **Battery**, **Charging** and **Keep awake**. The camera
 reported no motion in any of the six after it was added. Since 0.1.2 a
 wake-up counts as one: **Motion** then turned on at six wake-ups out of
 six, 0.5 to 1.1 seconds after the camera was noticed.
@@ -66,6 +66,18 @@ program, behind a router that redirected the camera's connection:
   not connect again while it slept, for the 3 minutes it was watched,
   and did when it next woke.
 
+**Waking a real camera from Home Assistant**, version 0.2.0:
+
+- the button **Wake up** woke it two times out of two, in 4.3 and 4.5
+  seconds, and no motion was told;
+- opening **Low** while it slept woke it: Home Assistant had the stream
+  after 4.0 seconds, and the first whole piece of the video, over HLS,
+  after 12.2. It slept again 36 seconds after the video was closed;
+- the iCSee app opened it as before, through Home Assistant, and no
+  motion was told;
+- the maker's server it talks to was another one in 7 of 9 readings of
+  the camera's setting in one evening.
+
 What a real camera and the maker's server sent in two recordings comes
 out of the integration's reader unchanged.
 
@@ -81,9 +93,8 @@ one: both streams through the integration's video server, read by
 
 **Not tried yet:**
 
-- **Wake up**, and opening the video of a sleeping camera, inside Home
-  Assistant with a real camera;
-- the videos of a real camera in Home Assistant's players;
+- several real cameras that are woken over one rule in the router;
+- how the videos of a real camera play in different browsers;
 - **Reconfigure** on a real camera;
 - how a camera reports a motion while a connection is held for longer;
 - a camera with a password that was changed in the iCSee app;
@@ -99,7 +110,7 @@ For an untested camera to work, it has to do what this one does:
 | It answers on TCP port 34567 when it wakes | **Add device** waits in vain |
 | It takes a login with its user and password there | **Add device** says the login was refused, or that it did not work |
 | It reports a motion as `PIRAlarm`, `HumanDetect`, `appEventHumanDetectAlarm`, `MotionDetect` or `VideoMotion` | **Motion** turns on when it wakes, and not again while it stays awake |
-| It takes a picture on request (`OPSNAP`) | **Picture** stays unknown |
+| It takes a picture on request (`OPSNAP`) | **Motion picture** stays unknown, and **Low** and **High** show nothing while it sleeps |
 | It reports its battery (`Dev.ElectCapacity`) | **Battery** and **Charging** stay unknown |
 | Its video is H.264 or H.265 | **Low** and **High** do not play |
 | It keeps a connection to the maker on TCP port 6612 | It cannot be [woken from Home Assistant](README.md#waking-a-camera-from-home-assistant). Everything else works |

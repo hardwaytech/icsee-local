@@ -25,6 +25,10 @@ answered here, at once, and so it can be woken from here also when the maker can
 Which server it meant is in none of the messages and is lost on the way here: the camera keeps the
 address among its settings, where watcher.py reads it while the camera is awake.
 
+Every connection and every request to wake a camera is logged, at the level "info": from which
+address, and the maker's server. What a camera reports every 2 minutes is not. A serial number or a
+key is never in a log line.
+
 This module does not import Home Assistant.
 """
 
@@ -108,6 +112,10 @@ class Reader:
             yield Message(tag, code, raw[HEADER.size:], raw.ljust(SIZES.get(tag, 0), b"\x00"))
 
 
+def address_of(writer: asyncio.StreamWriter) -> str:
+    return (writer.get_extra_info("peername") or ("an unknown address",))[0]
+
+
 def usable(address: str | None) -> bool:
     """Whether the camera's messages may be passed on to this address: one on the internet, never
     one in the house."""
@@ -163,6 +171,7 @@ class Line:
             if not self._key:
                 return False
             self._stirred.clear()
+            _LOGGER.info("Home Assistant wakes camera %s", self.name)
             self._tell(pack(WAKE, self._key))
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self._stirred.wait(), WAKE_ANSWER)
@@ -189,8 +198,9 @@ class Line:
             if first.tag == HELLO and first.body[KEY] == self._key:
                 if not self._echo:
                     _LOGGER.warning("What Home Assistant passes on to the maker's server for camera %s comes back to "
-                                    "it. The router's rule has to redirect the camera's own traffic only. The iCSee app "
-                                    "cannot wake the camera until that is changed and the camera has woken", self.name)
+                                    "it. The router's rule has to redirect the camera's own traffic only. The iCSee "
+                                    "app cannot wake the camera until that is changed and the camera has woken",
+                                    self.name)
                 self._echo = True
                 self._stop_passing()
                 return False
@@ -200,8 +210,9 @@ class Line:
         self._camera, self._key, self._said, self._beat, self._echo = writer, b"", [], b"", False
         self.state = None
         self._pass_on()
+        _LOGGER.info("Camera %s connected from %s and can be woken. The maker's server it is passed on to: %s",
+                     self.name, address_of(writer), self._address or "not known until the camera was awake")
         if new:
-            _LOGGER.info("Camera %s is connected and can be woken", self.name)
             self.on_change()
         return True
 
@@ -248,6 +259,7 @@ class Line:
         if not usable(address) or address == self._address:
             return
         self._address = address
+        _LOGGER.info("Camera %s uses the maker's server %s now", self.name, address)
         self.on_address(address)
         if self._camera is not None and not self._echo:
             self._pass_on()
@@ -295,6 +307,8 @@ class Line:
                 if message.tag in (HELLO_ANSWER, REGISTER_ANSWER) or self._camera is None:
                     continue                                     # the camera has its answer
                 if message.tag == WAKE:
+                    _LOGGER.info("The iCSee app wakes camera %s, through the maker's server %s", self.name,
+                                 address_of(writer))
                     self._tell(message.raw)
                 else:
                     self._camera.write(message.raw)
@@ -356,9 +370,14 @@ class Server:
             while data := await asyncio.wait_for(reader.read(4096), SILENCE if line else HELLO_TIMEOUT):
                 for message in messages.feed(data):
                     if line is None:
-                        known = self._lines.get(message.serial) if message.tag == HELLO else None
+                        if message.tag != HELLO or len(message.body) < KEY.stop:
+                            _LOGGER.debug("Something that is no camera connected, and was let go")
+                            return
+                        known = self._lines.get(message.serial)
                         if known is None:
-                            _LOGGER.debug("Something that is no camera set up to be woken connected, and was let go")
+                            _LOGGER.info("A camera that is not set up to be woken connected from %s, and was let go. "
+                                         "The iCSee app cannot wake it while the router sends its connection here",
+                                         address_of(writer))
                             return
                         if not known.take(writer, message):
                             return

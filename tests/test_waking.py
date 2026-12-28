@@ -108,11 +108,23 @@ async def test_the_button_can_be_pressed_once_the_camera_has_connected(hass, por
 async def test_the_button_wakes_the_camera_which_did_not_move(hass, connected):
     await press(hass)
     assert state(hass, AWAKE) == "on"
-    await until(hass, lambda: state(hass, PICTURE) != "unknown" and connected.held == 0)
-    assert (state(hass, MOTION), state(hass, LAST_MOTION)) == ("off", "unknown")
-    assert hass.states.get(PICTURE).attributes["motion"] is False
+    await until(hass, lambda: connected.watch.picture and connected.held == 0)
+    assert [state(hass, each) for each in (MOTION, LAST_MOTION, PICTURE)] == ["off", "unknown", "unknown"]
+    assert (await async_get_image(hass, LOW)).content == connected.watch.picture.data
     assert (connected.chip.woken, connected.logins) == (1, 1)
     assert state(hass, WAKE_UP) != "unavailable"
+
+
+async def test_the_picture_of_a_motion_stays_when_the_button_is_pressed(hass, connected):
+    await connected.chip.wake()                                   # something moves in front of it
+    await until(hass, lambda: state(hass, MOTION) == "on" and connected.held == 0)
+    taken, picture = state(hass, PICTURE), connected.watch.picture
+    assert taken != "unknown"
+    await connected.chip.sleep()
+    await until(hass, lambda: state(hass, AWAKE) == "off")
+    await press(hass)
+    await until(hass, lambda: connected.watch.picture is not picture and connected.held == 0)
+    assert state(hass, PICTURE) == taken
 
 
 async def test_a_press_that_does_not_wake_the_camera_says_so(hass, connected):

@@ -143,14 +143,14 @@ class LineTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_whoever_is_not_a_camera_to_be_woken_is_let_go_without_an_answer(self):
         self.change("HELLO_TIMEOUT", 0.1)
-        other = OTHER_SERIAL.encode().ljust(16, b"\x00")
+        maker, other = await self.maker(), OTHER_SERIAL.encode().ljust(16, b"\x00")
         for said in (heartbeat.pack(b"M1GQ", other * 2 + KEY), heartbeat.pack(b"M1HB", PADDED + bytes(34)),
-                     b"GET / HTTP/1.1\r\n\r\n", b""):
+                     heartbeat.pack(b"M1GQ", PADDED), b"GET / HTTP/1.1\r\n\r\n", b""):
             reader, writer = await asyncio.open_connection(HOST, self.server.port)
             writer.write(said)
             self.assertEqual(await asyncio.wait_for(reader.read(), 2), b"")
             writer.close()
-        self.assertFalse(self.line.ready)
+        self.assertEqual((self.line.ready, maker.connections), (False, 0))
 
     async def test_the_port_is_open_only_while_there_is_a_camera_to_wait_for(self):
         other = await self.expect(OTHER_SERIAL)
@@ -248,6 +248,31 @@ class LineTest(unittest.IsolatedAsyncioTestCase):
         self.line.set_address("192.0.2.1")
         self.assertEqual(self.addresses, [HOST])
 
+    # ------------------------------------------------------------ the log
+
+    async def test_every_connection_and_every_request_to_wake_a_camera_is_logged(self):
+        with self.assertLogs(heartbeat._LOGGER, "INFO") as told:
+            maker = await self.maker()
+            ours = await self.chip()
+            await self.until(lambda: self.line.asleep and maker.key == ours.keys[0])
+            maker.wake()
+            await self.until(lambda: maker.key == ours.keys[-1] and len(ours.keys) == 2)
+            await ours.sleep()
+            await self.until(lambda: self.line.asleep)
+            await self.line.wake()
+            await self.until(lambda: maker.key == ours.keys[-1] and len(ours.keys) == 3)
+            other = await self.chip(OTHER_SERIAL)
+            await self.until(other.reader.at_eof)
+        said = "\n".join(record.getMessage() for record in told.records)
+        for line, times in (("Camera porch uses the maker's server 127.0.0.1 now", 1),
+                            ("Camera porch connected from 127.0.0.1", 3),
+                            ("The iCSee app wakes camera porch, through the maker's server 127.0.0.1", 1),
+                            ("Home Assistant wakes camera porch", 1),
+                            ("A camera that is not set up to be woken connected from 127.0.0.1, and was let go", 1)):
+            self.assertEqual(said.count(line), times, line)
+        self.assertNotIn("0a00test", said)
+        self.assertNotIn("@xm", said)
+
     async def test_what_the_router_sends_back_here_is_noticed(self):
         """The router's rule has to be for the camera's traffic only."""
         self.change("usable", lambda _address: True)
@@ -312,7 +337,7 @@ class WakingTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.watch.can_wake, self.watch.can_open, self.watch.can_play), (True, True, False))
         self.assertTrue(await self.watch.wake())
         await self.until(lambda: self.watch.picture and self.watch.battery and self.camera.held == 0)
-        self.assertEqual((self.motions, self.watch.last_motion, self.watch.picture.motion), ([], None, False))
+        self.assertEqual((self.motions, self.watch.last_motion, self.watch.motion_picture), ([], None, None))
         self.assertEqual((self.camera.logins, self.chip.woken), (1, 1))
 
     async def test_the_next_wake_up_is_a_motion_again(self):
@@ -323,6 +348,17 @@ class WakingTest(unittest.IsolatedAsyncioTestCase):
         await self.chip.wake()                               # something moves in front of it
         await self.until(lambda: self.motions == [watcher.WAKE_UP])
         self.assertEqual(self.chip.woken, 1)
+
+    async def test_the_picture_of_a_motion_stays_when_the_camera_is_woken(self):
+        await self.asleep()
+        await self.chip.wake()
+        await self.until(lambda: self.motions and self.camera.held == 0)
+        kept = self.watch.motion_picture
+        self.assertIs(self.watch.picture, kept)
+        await self.back_to_sleep()
+        await self.watch.wake()
+        await self.until(lambda: self.watch.picture is not kept and self.camera.held == 0)
+        self.assertIs(self.watch.motion_picture, kept)
 
     # ------------------------------------------------------------ the camera says when it wakes
 

@@ -53,29 +53,33 @@ at once.
 |---|---|
 | `problem` | Empty when all is well. `login_refused`: the camera does not take the login of its entry. `other_camera`: another camera has its address. In both cases nothing is sent to the camera until its entry is changed |
 
-### Picture
+### Motion picture
 
-An `image`: the last picture the camera took for Home Assistant. Its
-state is the time it was taken.
+An `image`: the picture of the last motion. Its state is the time it was
+taken.
 
-| Attribute | |
-|---|---|
-| `motion` | `true` if it was taken at a motion, a wake-up included |
-
-- One is taken at every wake-up, and another when a motion is
-  reported.
+- One is taken when a motion wakes the camera, and another when the
+  camera reports a motion itself.
+- **It goes with [Motion](#motion).** If the camera is set up to be
+  [woken](#wake-up), a wake-up that somebody asked for does not change
+  it. Neither does looking at the video. **Low** and **High** show the
+  picture of those.
 - It is kept in memory, one per camera, and unknown after a restart
-  until the next wake-up. `image.snapshot` saves it to a file.
+  until the next motion. `image.snapshot` saves it to a file.
+- Until version 0.2.0 it was called **Picture**, and changed at every
+  wake-up. A camera that was added before keeps the id of its entity,
+  `image.camera_porch_picture`.
 
 ### Low and High
 
 The camera's two video streams, as `camera` entities.
 
 - **While the camera is awake** they play, with sound.
-- **While it sleeps** they show the last picture, and have no stream.
-  If the camera can be [woken](#wake-up), they have one: opening it wakes
-  the camera, and the video starts after about 6 seconds. A still
-  picture (`camera.snapshot`) does not wake it.
+- **While it sleeps** they show the last picture the camera took, at a
+  motion or not, and have no stream. If the camera can be
+  [woken](#wake-up), they have one: opening it wakes the camera, which
+  takes 4 to 5 seconds, and the video starts some seconds after that. A
+  still picture (`camera.snapshot`) does not wake it.
 - **Whoever already looks when the camera wakes** gets its pictures as
   they come. For the video itself, close the player and open it again.
 
@@ -99,12 +103,13 @@ in your router: see the
 
 - **Unavailable** while the camera is not connected to Home Assistant.
   After a restart that can last until the camera next wakes by itself.
-- The camera answers 4 to 5 seconds after the press, takes a
-  **Picture**, reports its battery and goes back to sleep, unless **Keep
-  awake** is on or someone looks at the video.
+- The camera answers 4 to 5 seconds after the press, takes a picture
+  that **Low** and **High** show, reports its battery and goes back to
+  sleep, unless **Keep awake** is on or someone looks at the video.
 - If the camera does not wake within 9 seconds, the press fails, and an
   automation that pressed the button stops there.
-- It does not turn **Motion** on.
+- It does not turn **Motion** on, and does not change **Motion
+  picture**.
 
 ### Battery and Charging
 
@@ -140,10 +145,10 @@ address is the one the camera was set up with.
 | Seconds after the camera woke | |
 |---|---|
 | 0 to 0.5 | Home Assistant notices: **Awake** and **Last wake-up** |
-| 0.2 to 0.5 later | One login, and the camera takes the **Picture** |
-| 0.2 to 0.4 later | The serial number is checked. **Picture**, then **Motion** and **Last motion** |
+| 0.2 to 0.5 later | One login, and the camera takes a picture |
+| 0.2 to 0.4 later | The serial number is checked. At a motion: **Motion picture**, then **Motion** and **Last motion** |
 | right after | **Battery** and **Charging** |
-| about 1.4 | If the camera reports the motion as well: a second **Picture** |
+| about 1.4 | If the camera reports the motion as well: a second **Motion picture** |
 | about 3 | Home Assistant hangs up, unless **Keep awake** is on or someone looks at the video |
 
 An automation that starts with **Motion** has those seconds to turn
@@ -173,7 +178,7 @@ triggers:
 actions:
   - action: image.snapshot
     target:
-      entity_id: image.camera_porch_picture
+      entity_id: image.camera_porch_motion_picture
     data:
       filename: /media/porch.jpg
   - action: notify.send_message
@@ -205,7 +210,8 @@ mode: single
 
 ### Take a picture every morning
 
-For a camera that can be [woken](#wake-up).
+For a camera that can be [woken](#wake-up). The picture is that of
+**Low**, since **Motion picture** does not change here.
 
 ```yaml
 alias: Take a picture of the porch every morning
@@ -217,9 +223,9 @@ actions:
     target:
       entity_id: button.camera_porch_wake_up
   - delay: 3
-  - action: image.snapshot
+  - action: camera.snapshot
     target:
-      entity_id: image.camera_porch_picture
+      entity_id: camera.camera_porch_low
     data:
       filename: /media/porch-morning.jpg
 mode: single

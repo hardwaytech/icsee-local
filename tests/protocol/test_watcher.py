@@ -88,7 +88,7 @@ class WatchTest(unittest.IsolatedAsyncioTestCase):
     def watch(self, password=PASSWORD, serial=SERIAL):
         def moved():
             self.motions.append(watch.alarm)
-            self.shown.append(watch.picture is not None and watch.picture.motion)
+            self.shown.append(watch.motion_picture is not None)
 
         watch = watcher.Watch(watcher.Camera("porch", HOST, USER, password, serial), lambda: None, moved)
         self.watches.append(watch)
@@ -141,7 +141,7 @@ class WatchTest(unittest.IsolatedAsyncioTestCase):
         await camera.wake()
         await self.until(lambda: self.motions)
         self.assertLess(asyncio.get_running_loop().time() - began, 1.0)
-        self.assertEqual((self.shown, watch.picture), ([False], None))
+        self.assertEqual((self.shown, watch.picture, watch.motion_picture), ([False], None, None))
 
     async def test_a_wake_up_with_a_motion_is_read_in_one_login_and_the_camera_let_go(self):
         camera = await self.camera()
@@ -166,7 +166,7 @@ class WatchTest(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda: watch.picture and camera.held == 0)
         self.assertEqual((self.motions, watch.alarm), ([watcher.WAKE_UP], watcher.WAKE_UP))
         self.assertIsNotNone(watch.last_motion)
-        self.assertTrue(watch.picture.motion)
+        self.assertIs(watch.motion_picture, watch.picture)
         self.assertEqual(camera.pictures_taken, 1)
 
     async def test_an_alarm_that_is_no_motion_is_not_told_as_one(self):
@@ -202,8 +202,11 @@ class WatchTest(unittest.IsolatedAsyncioTestCase):
         camera = await self.camera(alarm_after=0.1)
         watch = self.watch()
         await camera.wake()
+        await self.until(lambda: watch.motion_picture)
+        first = watch.motion_picture
         await self.until(lambda: watch.alarm == "PIRAlarm" and camera.held == 0)
         self.assertEqual(camera.pictures_taken, 2)
+        self.assertIsNot(watch.motion_picture, first)
 
     async def test_a_battery_the_camera_does_not_know_is_not_believed(self):
         camera = await self.camera(percent=15, electable=3)
@@ -367,6 +370,7 @@ class WatchTest(unittest.IsolatedAsyncioTestCase):
             await self.until(lambda: watch._hold)
             first = await watch.current_picture()
             self.assertNotEqual(first, await watch.current_picture())
+            self.assertIsNot(watch.motion_picture, watch.picture)      # it moved once, and was looked at after that
         await self.until(lambda: camera.held == 0)
 
     # ------------------------------------------------------------ video

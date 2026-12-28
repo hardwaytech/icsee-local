@@ -18,7 +18,7 @@ from .conftest import until
 from .fake_camera import HOST, OTHER_SERIAL, PASSWORD, SERIAL
 from .protocol.test_video import Player
 
-LOW, HIGH, PICTURE = "camera.camera_porch_low", "camera.camera_porch_high", "image.camera_porch_picture"
+LOW, HIGH, PICTURE = "camera.camera_porch_low", "camera.camera_porch_high", "image.camera_porch_motion_picture"
 MOTION, AWAKE = "binary_sensor.camera_porch_motion", "binary_sensor.camera_porch_awake"
 CHARGING, BATTERY = "binary_sensor.camera_porch_charging", "sensor.camera_porch_battery"
 LAST_MOTION, LAST_WAKE = "sensor.camera_porch_last_motion", "sensor.camera_porch_last_wake_up"
@@ -67,7 +67,6 @@ async def test_a_wake_up_with_a_motion(hass, porch):
     await until(hass, lambda: porch.watch.battery and porch.watch.picture)
     assert (state(hass, AWAKE), state(hass, MOTION), state(hass, CHARGING)) == ("on", "on", "on")
     assert "unknown" not in {state(hass, LAST_MOTION), state(hass, LAST_WAKE), state(hass, PICTURE)}
-    assert hass.states.get(PICTURE).attributes["motion"] is True
 
     await porch.sleep()
     await until(hass, lambda: state(hass, AWAKE) == "off")
@@ -96,6 +95,15 @@ async def test_the_picture_is_there_when_motion_turns_on(hass, porch):
     await porch.wake()
     await until(hass, lambda: seen)
     assert seen[0] not in ("unknown", "unavailable")
+
+
+async def test_a_camera_added_before_the_picture_was_renamed_keeps_its_entity(hass, camera, add_entry, start):
+    entry, old = add_entry(), "image.camera_porch_picture"
+    er.async_get(hass).async_get_or_create("image", entry.domain, f"{entry.entry_id}_picture", config_entry=entry,
+                                           suggested_object_id="camera_porch_picture")
+    await start()
+    assert hass.states.get(old).name == "Camera Porch Motion picture"
+    assert hass.states.get(PICTURE) is None
 
 
 async def test_the_battery_is_shown_once_a_second_wake_up_confirms_it(hass, porch):

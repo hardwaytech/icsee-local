@@ -8,7 +8,8 @@ that they have no stream (`supported_features`), so that Home Assistant's player
 instead of an error.
 
 When the camera can be woken from Home Assistant, which is an option (heartbeat.py), they say that
-they have one while it sleeps too, and opening it wakes the camera: that takes about 6 seconds.
+they have one while it sleeps too, and opening it wakes the camera: that takes 4 to 5 seconds, and the
+video some more.
 
 Someone who already looks when the camera wakes gets its pictures as they come, about two a second,
 and the camera is kept awake for it. The video itself starts when the player is opened anew: a

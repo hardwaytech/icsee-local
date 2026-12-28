@@ -16,7 +16,7 @@ and has the router send the camera's own connection here (heartbeat.py). Over it
 when it wakes and falls asleep. Nothing else needs it.
 
 A camera's device has: Motion, Awake and Charging (binary_sensor.py), Battery, Last motion, Last
-wake-up and IP (sensor.py), its last picture (image.py), its two video streams, Low and High
+wake-up and IP (sensor.py), the picture of its last motion (image.py), its two video streams, Low and High
 (camera.py), the switch Keep awake (switch.py), and, with that option, the button Wake up (button.py).
 Its serial number, model and firmware are the device's own details, which Home Assistant shows as
 "Device info". The device is named after the entry, and the other way round: renaming either renames

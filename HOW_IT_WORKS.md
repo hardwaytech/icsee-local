@@ -22,7 +22,7 @@ Home Assistant ──► camera, TCP port 34567, twice a second (*)
    ├── no answer: it sleeps
    │
    └── it answers: it woke ──► Awake
-         one login, a picture ──► Picture, Motion
+         one login, a picture ──► Motion picture, Motion
          the battery, a wait for its alarm
          then the connection is closed, and the camera sleeps again
 
@@ -155,6 +155,11 @@ end.
   address on the internet is accepted.
 - **A wake-up that follows such a request within 15 seconds is no
   motion.** Otherwise it is one, as without all this.
+- **A camera that is not set up to be woken is not passed on.** Which
+  server it meant is not known, since its settings cannot be read. So
+  the router's rule must leave it out.
+- **Every connection and every request to wake a camera is
+  [logged](README.md#seeing-who-connects).**
 
 ### The messages
 
@@ -190,6 +195,9 @@ it next woke.
   `M1WQ` without a key to UDP port 4569, about ten times a second. The
   cameras that were tried slept on: as a broadcast from inside their own
   network, sent straight to them, and with the right key in it.
+- **Another server of the maker.** A sleeping camera was connected to
+  one that another camera used. The server answered it, but when the
+  app opened the camera, no `M1WQ` came. That was tried once.
 - **A search request** to UDP ports 34569 and 34571.
 - **Making the camera connect to Home Assistant by a setting.** It has
   one for the maker's directory of servers (`NetWork.NetPubCfgDomain`).

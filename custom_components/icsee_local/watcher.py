@@ -98,7 +98,6 @@ def fingerprint(user: str, password: str) -> str:
 class Picture:
     data: bytes = field(repr=False)
     taken: datetime
-    motion: bool               # whether there was a motion in the 5 s before
 
 
 class Steady:
@@ -161,7 +160,7 @@ async def meet(host: str, user: str, password: str, wait: float) -> Met:
         picture = battery = None
         with contextlib.suppress(ProtocolError, asyncio.TimeoutError):       # it can do without
             if data := await session.picture():
-                picture = Picture(data, datetime.now(UTC), False)
+                picture = Picture(data, datetime.now(UTC))
             await session.report_battery()
             battery = await asyncio.wait_for(told, 1.5)
         return Met(about, picture, battery, woke)
@@ -189,7 +188,8 @@ class Watch:
         self.percent: int | None = None               # its percentage, once it is steady
         self._steady = Steady()
         self._read_at: datetime | None = None         # the wake-up of the last reading
-        self.picture: Picture | None = None
+        self.picture: Picture | None = None           # the last one, whatever it was taken for
+        self.motion_picture: Picture | None = None    # the last one of a motion
         self.last_wake: datetime | None = None
         self.last_motion: datetime | None = None
         self.alarm: str | None = None                 # what the camera called the last motion, or WAKE_UP
@@ -419,7 +419,7 @@ class Watch:
             if moved_at is not None:
                 self._woken = moved_at
                 if picture:
-                    self.picture = picture
+                    self.picture = self.motion_picture = picture
                     self._on_change()
                 self._motion(WAKE_UP)
             await session.subscribe()
@@ -492,7 +492,7 @@ class Watch:
         else:
             self._motion(event)
         if session := self._session():
-            self._soon(self._take(session))
+            self._soon(self._take(session, of_motion=True))
 
     def _told_battery(self, battery: Battery) -> None:
         percent = self._steady.read(battery.percent, again=self._read_at is not None and self._read_at == self.last_wake)
@@ -515,11 +515,10 @@ class Watch:
         except ProtocolError as error:
             _LOGGER.debug("Camera %s sent no picture when it woke: %s", self.camera.name, error)
             return None
-        return Picture(data, datetime.now(UTC), True) if data else None
+        return Picture(data, datetime.now(UTC)) if data else None
 
-    async def _take(self, session: Session) -> None:
+    async def _take(self, session: Session, of_motion: bool = False) -> None:
         """Have the camera take a picture, and keep it."""
-        now = asyncio.get_running_loop().time
         async with self._taking:
             try:
                 data = await session.picture()
@@ -527,7 +526,9 @@ class Watch:
                 _LOGGER.debug("Camera %s sent no picture: %s", self.camera.name, error)
                 return
             if data:
-                self.picture = Picture(data, datetime.now(UTC), now() - self._moved < 5.0)
+                self.picture = Picture(data, datetime.now(UTC))
+                if of_motion:
+                    self.motion_picture = self.picture
                 self._on_change()
 
     async def current_picture(self) -> bytes | None:

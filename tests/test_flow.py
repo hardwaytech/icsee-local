@@ -8,6 +8,7 @@ import asyncio
 
 import pytest
 
+from homeassistant.components.camera import async_get_image
 from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER, ConfigEntryDisabler, ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
@@ -92,7 +93,8 @@ async def test_a_camera_is_added_once_it_woke_with_one_login(hass, camera):
     # What the dialog learned is there at once: the camera may sleep for hours after it.
     assert hass.states.get("binary_sensor.camera_solar_test_charging").state == "on"
     assert hass.states.get("sensor.camera_solar_test_battery").state == "unknown"      # until a second wake-up
-    assert hass.states.get("image.camera_solar_test_picture").state != "unknown"
+    assert hass.states.get("image.camera_solar_test_motion_picture").state == "unknown"      # nothing moved yet
+    assert (await async_get_image(hass, "camera.camera_solar_test_low")).content.startswith(b"\xff\xd8")
     assert hass.states.get("binary_sensor.camera_solar_test_awake").state == "on"
     await asyncio.sleep(0.4)
     assert camera.logins == 1                                     # the entry does not log in once more
