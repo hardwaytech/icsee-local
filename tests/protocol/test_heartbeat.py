@@ -198,7 +198,7 @@ class LineTest(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda: self.line.asleep and maker.key)
         maker.wake()
         await self.until(lambda: chip.woken == 1)
-        self.assertEqual((chip.ignored, self.line.was_told(5.0), self.line.was_told(5.0)), (0, True, False))
+        self.assertEqual(chip.ignored, 0)
         await self.until(lambda: maker.connections == 2 and maker.key == chip.keys[-1])     # the new connection too
         await chip.sleep()
         await self.until(lambda: self.line.asleep)
@@ -292,13 +292,13 @@ class WakingTest(unittest.IsolatedAsyncioTestCase):
     """The watch of a camera that can be woken."""
 
     async def asyncSetUp(self):
-        quick = {"PROBE_TIMEOUT": 0.2, "PROBE_EVERY": 0.02, "WAKE_GAP": 0.15, "ALARM_WAIT": 0.3, "LINGER": 0.1,
-                 "FEED_LINGER": 0.1, "SAME_ALARM": 0.05, "WAKE_WAIT": 1.0}
+        quick = {"PROBE_TIMEOUT": 0.2, "PROBE_EVERY": 0.02, "PROBE_SOON": 0.02, "WAKE_GAP": 0.15,
+                 "ALARM_WAIT": 0.7, "LINGER": 0.1, "FEED_LINGER": 0.1, "SAME_ALARM": 0.05, "WAKE_WAIT": 1.0}
         for module, values in ((heartbeat, QUICK), (watcher, quick)):
             for name, value in values.items():
                 self.change(module, name, value)
         self.server, self.motions = heartbeat.Server(0), []
-        self.camera = await FakeCamera(alarm=None).wake()
+        self.camera = await FakeCamera().wake()
         self.change(dvrip, "PORT", self.camera.port)
         await self.camera.sleep()
         set_up = watcher.Camera("porch", HOST, self.camera.user, self.camera.password, SERIAL)
@@ -346,7 +346,7 @@ class WakingTest(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda: self.camera.held == 0 and self.camera.logins)
         await self.back_to_sleep()
         await self.chip.wake()                               # something moves in front of it
-        await self.until(lambda: self.motions == [watcher.WAKE_UP])
+        await self.until(lambda: self.motions == ["PIRAlarm"])
         self.assertEqual(self.chip.woken, 1)
 
     async def test_the_picture_of_a_motion_stays_when_the_camera_is_woken(self):
@@ -379,7 +379,7 @@ class WakingTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.2)
         self.assertEqual(tries, [])
         await self.chip.wake()                               # its port opens a moment later
-        await self.until(lambda: self.motions == [watcher.WAKE_UP] and self.camera.held == 0)
+        await self.until(lambda: self.motions == ["PIRAlarm"] and self.camera.held == 0)
         await self.until(lambda: self.watch.line.state)
         self.assertEqual(self.camera.logins, 1)
         tries.clear()
@@ -400,7 +400,7 @@ class WakingTest(unittest.IsolatedAsyncioTestCase):
         self.chip.writer.close()                             # Home Assistant or the network was restarted
         await self.until(lambda: self.watch.line.state is None)
         await self.camera.wake()
-        await self.until(lambda: self.motions == [watcher.WAKE_UP] and self.camera.held == 0)
+        await self.until(lambda: self.motions == ["PIRAlarm"] and self.camera.held == 0)
         await self.camera.sleep()
         await self.until(lambda: not self.watch.awake)
         await self.asleep()                                  # it connects again, and says it from now on
@@ -413,7 +413,7 @@ class WakingTest(unittest.IsolatedAsyncioTestCase):
         await self.chip.connect(self.server.port, asleep=False)
         await self.until(lambda: self.watch.line.state)
         await asyncio.sleep(0.3)
-        self.assertEqual((self.motions, self.camera.logins), ([watcher.WAKE_UP], 1))
+        self.assertEqual((self.motions, self.camera.logins), (["PIRAlarm"], 1))
 
     async def test_keep_awake_holds_a_camera_that_was_visited_already(self):
         await self.asleep()
@@ -421,14 +421,15 @@ class WakingTest(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda: self.motions and self.camera.held == 0 and self.watch.line.state)
         self.watch.set_keep_awake(True)
         await self.until(lambda: self.watch._hold)
-        self.assertEqual(self.motions, [watcher.WAKE_UP])
+        self.assertEqual(self.motions, ["PIRAlarm"])
 
     # ------------------------------------------------------------ waking it
 
     async def test_an_alarm_the_camera_sends_after_it_was_woken_is_a_motion(self):
-        self.camera.alarm = "PIRAlarm"
         await self.asleep()
         await self.watch.wake()
+        await self.until(lambda: self.camera._subscribed)
+        self.camera.move()
         await self.until(lambda: self.motions == ["PIRAlarm"])
 
     async def test_an_awake_camera_is_not_woken(self):

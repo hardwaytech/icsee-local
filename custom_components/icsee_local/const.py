@@ -16,8 +16,8 @@ OPTION_WAKE = "wake"              # wake the camera from Home Assistant: heartbe
 
 DEFAULT_USER = "admin"
 
-# The motion sensor stays on this long after the last motion. The camera wakes at a motion and then
-# goes back to sleep: it never says that the motion ended.
+# The motion sensor stays on this long after the last motion. The camera tells one and then goes back
+# to sleep: it never says that the motion ended.
 MOTION_LASTS = 60.0
 
 

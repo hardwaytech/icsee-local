@@ -53,8 +53,8 @@ body:
       label: What works
       options:
         - label: Awake turns on when the camera wakes, and off after it
-        - label: Motion turns on when something moves
-        - label: Picture shows a new picture at a wake-up
+        - label: Motion turns on when the iCSee app notifies of a motion
+        - label: Motion picture shows a new picture at a motion
         - label: Battery shows what the iCSee app shows
         - label: Keep awake keeps the camera awake
         - label: The Low video plays

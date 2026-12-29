@@ -41,7 +41,7 @@ def features(hass):
 @pytest.fixture
 async def porch(hass, make_camera, add_entry, start):
     """"Camera Porch" can be woken, is asleep, and its chip has not connected yet."""
-    camera = await make_camera(alarm=None)
+    camera = await make_camera()
     entry = add_entry(options={"wake": True})
     hub = await start()
     camera.entry, camera.hub, camera.watch = entry, hub, hub.watches[entry.entry_id]

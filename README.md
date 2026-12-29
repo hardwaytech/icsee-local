@@ -8,15 +8,17 @@ the cloud.
 
 These cameras sleep almost all the time and answer nothing while they
 do. When something moves in front of one, it wakes for a few seconds.
-ICSee Local notices that within about a second, takes a picture and
-reads the battery, and lets it sleep again.
+ICSee Local notices that within about a second, takes a picture, reads
+the battery and waits for the camera to say that it saw a motion. Then
+it lets the camera sleep again.
 
 For each camera you add, you get:
 
-- **Motion**: on when something moved, which is what wakes the camera.
-- **Awake**: on while the camera is awake.
+- **Motion**: on when the camera reports a motion, as the iCSee app is
+  told it.
+- **Awake**: on while the camera is awake, whatever woke it.
 - **Motion picture**: the picture of the last motion, taken as soon as
-  the camera wakes, before anything else is asked.
+  the camera wakes.
 - **Low and High**: its two live video streams, while it is awake.
 - **Keep awake**: a switch that keeps the camera awake once it woke,
   so that there is time to look at the video.
@@ -136,7 +138,7 @@ with **Wake up**. For a device named "Camera Porch":
 | **Low** | `camera.camera_porch_low` | The smaller video stream |
 | **High** | `camera.camera_porch_high` | The full-size video stream |
 | **Motion picture** | `image.camera_porch_motion_picture` | The picture of the last motion |
-| **Motion** | `binary_sensor.camera_porch_motion` | On when the camera wakes or reports a motion, and for a minute after |
+| **Motion** | `binary_sensor.camera_porch_motion` | On when the camera reports a motion, and for a minute after |
 | **Awake** | `binary_sensor.camera_porch_awake` | On while the camera is awake |
 | **Charging** | `binary_sensor.camera_porch_charging` | On while the sun charges the battery |
 | **Battery** | `sensor.camera_porch_battery` | In percent. A new number is shown once a second wake-up confirms it |
@@ -154,18 +156,19 @@ Each one in detail, with example automations, is in
 
 ### Motion or Awake?
 
-Use **Motion** in your automations. It turns on when the camera wakes,
-because the camera's own motion sensor is what wakes it, and stays on
-for a minute after the last motion. **Awake** only says whether the
-camera can be reached now.
+Use **Motion** in your automations. It turns on when the camera reports
+a motion, and stays on for a minute after the last one. It is the same
+report the iCSee app makes a notification of, so the two should agree.
 
-**Opening the camera in the iCSee app turns Motion on too.** That also
-wakes it, and the camera does not say which of the two it was. It can
-send a report of a motion, but on the camera that was watched for two
-weeks only about one wake-up in five came with one. A camera that is
-set up to be [woken from Home Assistant](#waking-a-camera-from-home-assistant)
-is the exception: there, a wake-up somebody asked for is known, and is
-no motion.
+**Awake** turns on at every wake-up, and there are many more of those.
+The camera's motion sensor wakes it for anything warm that moves: one
+camera woke 148 times in two hours for a cloth in the sun, and reported
+3 motions, each with a person in the picture. Opening the camera in the
+iCSee app wakes it too, and is no motion either.
+
+Two motions less than a minute apart turn **Motion** on once. For an
+automation that has to run at each of them, use **Last motion**: it
+changes every time.
 
 ## Looking at the video
 
@@ -201,8 +204,6 @@ With it:
 - the button **Wake up** wakes the camera, which takes about 5 seconds,
   and **Low** and **High** then show a new picture;
 - opening **Low** or **High** wakes the camera;
-- a wake-up somebody asked for, here or in the iCSee app, does not turn
-  **Motion** on, and does not change **Motion picture**;
 - the camera itself tells Home Assistant when it wakes and when it falls
   asleep, so Home Assistant no longer tries its port all day.
 
@@ -367,10 +368,11 @@ address before the connection gets to Home Assistant.
 | **Awake** has the attribute `problem: login_refused` | The camera's password was changed | Home Assistant asks for the new one under **Settings > Devices & services** |
 | **Awake** has `problem: other_camera` | Another camera has the address now. It was left alone | Reserve the address in your router, or Reconfigure with the right one |
 | **Battery** is unknown or does not change | It is read at a wake-up, and a new number is shown once a second wake-up confirms it. A change by one takes three. A reading of exactly 15 % is not believed: that is what the camera says when it does not know | Wait for the next wake-ups |
-| **Motion** turns on and nobody was there | The iCSee app opened the camera (unless it can be [woken from Home Assistant](#waking-a-camera-from-home-assistant)), or its motion sensor saw something warm, such as an animal | Lower the sensitivity of the motion sensor in the iCSee app, if your camera has that setting |
+| **Motion** turns on and nobody was there | The camera reported a motion all the same, for example of an animal | In the iCSee app, turn on human detection or lower the sensitivity of the motion sensor, if your camera has these settings |
+| **Awake** turns on and **Motion** does not | The camera woke and reported no motion: nobody was there, or they were gone before it looked | See [Motion or Awake?](#motion-or-awake). Compare with the notifications in the iCSee app. If the app has one that **Motion** does not, please [tell us](https://github.com/hardwaytech/icsee-local/issues/new/choose) |
 | **Low** and **High** show a still picture | The camera is asleep | See [Looking at the video](#looking-at-the-video) |
 | The video of a camera that is awake does not start | The browser cannot play H.265, or the player was open before the camera woke | Close the player and open it again; try another browser |
-| **Motion** turns on seconds late, or without a new **Motion picture** | The camera's Wi-Fi is weak, and the picture takes too long to arrive | Look at the camera's signal in your router. Move the access point or the camera's antenna, or add an access point closer to it |
+| **Motion** turns on without a new **Motion picture**, or many seconds after the camera woke | The camera's Wi-Fi is weak, and the picture takes too long to arrive | Look at the camera's signal in your router. Move the access point or the camera's antenna, or add an access point closer to it |
 | **Motion picture** is unknown after a restart | The picture is kept in memory | It is back at the next motion |
 
 ## Limitations

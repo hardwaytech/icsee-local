@@ -146,7 +146,6 @@ class Line:
         self._said: list[bytes] = []                  # what tells the maker's server who this is
         self._beat = b""
         self._stirred = asyncio.Event()
-        self._told = float("-inf")                    # when it was last told to wake, by the loop's clock
         self._passing: asyncio.Task | None = None
         self._goodbye: asyncio.TimerHandle | None = None
         self._echo = False
@@ -172,22 +171,11 @@ class Line:
                 return False
             self._stirred.clear()
             _LOGGER.info("Home Assistant wakes camera %s", self.name)
-            self._tell(pack(WAKE, self._key))
+            self._camera.write(pack(WAKE, self._key))
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self._stirred.wait(), WAKE_ANSWER)
                 return True
         return False
-
-    def _tell(self, wake: bytes) -> None:
-        if self.asleep:
-            self._told = asyncio.get_running_loop().time()
-        self._camera.write(wake)
-
-    def was_told(self, seconds: float) -> bool:
-        """Whether the camera was told to wake in the last seconds, by Home Assistant or by the app.
-        Says so once: the next wake-up is another one."""
-        told, self._told = self._told, float("-inf")
-        return asyncio.get_running_loop().time() - told < seconds
 
     # ------------------------------------------------------------ the camera
 
@@ -309,9 +297,7 @@ class Line:
                 if message.tag == WAKE:
                     _LOGGER.info("The iCSee app wakes camera %s, through the maker's server %s", self.name,
                                  address_of(writer))
-                    self._tell(message.raw)
-                else:
-                    self._camera.write(message.raw)
+                self._camera.write(message.raw)
 
     async def close(self) -> None:
         passing = self._passing

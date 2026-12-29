@@ -2,7 +2,9 @@
 cameras' protocol on localhost.
 
 Asleep, its port is closed. Awake, it checks the login (the digest, as a camera does), answers what
-the integration asks, sends its motion alarm to whoever subscribed, and plays a made-up video.
+the integration asks, and plays a made-up video. When something moved in front of it, it sends its
+motion alarm a moment after it woke, and only to whoever has subscribed by then. A real one wakes
+for many things that it sends no alarm for, and sends none when somebody woke it.
 
 Everything about it is made up: its serial numbers, its login, its model and its firmware.
 """
@@ -76,13 +78,13 @@ def film(seconds=2.0, rate=12):
 
 class FakeCamera:
     def __init__(self, *, serial=SERIAL, user=USER, password=PASSWORD, model=MODEL, firmware=FIRMWARE, alarm="PIRAlarm",
-                 alarm_after=0.05, percent=83, electable=1, answer_login=True, answer_report=True,
+                 alarm_after=0.2, percent=83, electable=1, answer_login=True, answer_report=True,
                  report_in_answer=False, pictures=True, answer_picture=True, picture_takes=0.0, in_turn=True,
                  answer_info=True,
                  login_code=None, claim_code=100, video=None, maker="203.0.113.5"):
         self.serial, self.user, self.password = serial, user, password
         self.model, self.firmware = model, firmware
-        self.alarm, self.alarm_after = alarm, alarm_after      # alarm=None: it does not say why it woke
+        self.alarm, self.alarm_after = alarm, alarm_after      # alarm=None: what woke it was nothing to tell
         self.percent, self.electable = percent, electable
         self.answer_login, self.answer_report, self.pictures = answer_login, answer_report, pictures
         self.answer_picture, self.answer_info = answer_picture, answer_info
@@ -103,9 +105,12 @@ class FakeCamera:
 
     # ------------------------------------------------------------ asleep and awake
 
-    async def wake(self):
+    async def wake(self, moved=True):
+        """`moved`: something moved in front of it. Otherwise somebody woke it."""
         self._server = await asyncio.start_server(self._serve, HOST, self.port or 0)
         self.port = self._server.sockets[0].getsockname()[1]
+        if moved and self.alarm:
+            self._soon.append(asyncio.get_running_loop().call_later(self.alarm_after, self.move, self.alarm))
         return self
 
     async def sleep(self):
@@ -199,8 +204,6 @@ class FakeCamera:
         elif message == dvrip.ALARM_SUBSCRIBE:
             self._send(writer, message + 1, {"Name": "", "Ret": 100})
             self._subscribed.append(writer)
-            if self.alarm:
-                self._soon.append(asyncio.get_running_loop().call_later(self.alarm_after, self.move, self.alarm))
         elif message == dvrip.PICTURE and self.answer_picture:
             self.pictures_taken += 1
             answer = jpeg(self.pictures_taken) if self.pictures else {"Ret": 103}
@@ -283,18 +286,18 @@ class FakeChip:
                         continue
                     if message.body == key:
                         self.woken += 1
-                        self._later(self.wake())
+                        self._later(self.wake(moved=False))
                     else:
                         self.ignored += 1
         except OSError:
             pass
 
-    async def wake(self):
-        """The camera wakes: it was told to, or something moved in front of it."""
+    async def wake(self, moved=True):
+        """The camera wakes: something moved in front of it, or it was told to."""
         self.say(asleep=False)
         await asyncio.sleep(self.opens_after)
         if self.camera:
-            await self.camera.wake()
+            await self.camera.wake(moved)
         self.writer.close()
         await self.connect(self.port, asleep=False)
 

@@ -1,8 +1,7 @@
 """Three binary sensors on each camera's device.
 
-Motion     on when the camera wakes, since it is its motion sensor that wakes it, or tells a motion
-           while it is awake, and for MOTION_LASTS seconds after the last one: the camera never says
-           that a motion ended.
+Motion     on when the camera tells a motion, which it does after some of its wake-ups only, and for
+           MOTION_LASTS seconds after the last one: the camera never says that a motion ended.
 Awake      on while the camera is awake, whatever woke it. `problem` says why the camera is not
            logged in to, when it is not.
 Charging   on while the sun charges the battery, as the camera last reported it.

@@ -18,7 +18,7 @@ A solar camera with a battery, made by XiongMai (`XM530V200`), firmware
 | | |
 |---|---|
 | Port 34567 | Answers only while the camera is awake |
-| Motion alarm | `PIRAlarm`, in about one wake-up out of five, 1.4 s after the port opened in the middle, 2.9 s at most |
+| Motion alarm | `PIRAlarm`, in some of the wake-ups only: the ones the iCSee app has a notification of. 0.8 to 3 s after the port opened, as far as was measured |
 | Picture on request | JPEG, 18 to 31 KB, in 0.2 to 0.45 s. Asked for right after the login, it was there 0.2 and 0.46 s after the port opened |
 | Battery | Percent and charging, reported on request; 15 % when it does not know, and once 51 % between two readings of 74 % |
 | Low video | H.265, 800x448, 12 pictures a second |
@@ -44,12 +44,19 @@ as the integration, over two wake-ups:
 the port in the same way: about one wake-up in five came with a report
 of a motion.
 
+**On a real camera, over a day**, version 0.2.2, compared with the
+notifications in the iCSee app: about 170 wake-ups, 8 reports of a
+motion, and 9 notifications. The 8 are among the 9, and each has a
+person in the picture. Two hours with a cloth in the sun in view woke
+the camera 148 times and brought 3 reports. Human detection was on in
+the camera's settings. How the camera reports without it was not tried.
+
 **The integration itself on a real camera**, version 0.1.1 in Home
 Assistant 2026.11.0, over seven wake-ups: adding the camera, **Awake**,
 its picture, **Battery**, **Charging** and **Keep awake**. The camera
-reported no motion in any of the six after it was added. Since 0.1.2 a
-wake-up counts as one: **Motion** then turned on at six wake-ups out of
-six, 0.5 to 1.1 seconds after the camera was noticed.
+reported no motion in any of the six after it was added. From 0.1.2 to
+0.2.2 every wake-up counted as one. Since then only a report does, and
+it is waited for longer: 8 seconds, not 3.
 
 **Waking a real camera**, with the integration's own code in a test
 program, behind a router that redirected the camera's connection:
@@ -80,9 +87,9 @@ program, behind a router that redirected the camera's connection:
 
 **Over a weak Wi-Fi link** (-72 dBm), version 0.2.1: the picture did not
 arrive within the 1.5 seconds it was waited for at 7 motions out of 14,
-and at 3 more wake-ups no motion was told. Later versions wait longer
-and tell the motion in any case. That was tried against the simulated
-camera only.
+and 3 more visits did not work. Later versions wait longer. That was
+tried against the simulated camera only. No report of a motion was
+received over that link in 24 wake-ups.
 
 What a real camera and the maker's server sent in two recordings comes
 out of the integration's reader unchanged.
@@ -115,7 +122,7 @@ For an untested camera to work, it has to do what this one does:
 |---|---|
 | It answers on TCP port 34567 when it wakes | **Add device** waits in vain |
 | It takes a login with its user and password there | **Add device** says the login was refused, or that it did not work |
-| It reports a motion as `PIRAlarm`, `HumanDetect`, `appEventHumanDetectAlarm`, `MotionDetect` or `VideoMotion` | **Motion** turns on when it wakes, and not again while it stays awake |
+| It reports a motion as `PIRAlarm`, `HumanDetect`, `appEventHumanDetectAlarm`, `MotionDetect` or `VideoMotion` | **Motion** never turns on. **Awake** still does, at every wake-up |
 | It takes a picture on request (`OPSNAP`) | **Motion picture** stays unknown, and **Low** and **High** show nothing while it sleeps |
 | It reports its battery (`Dev.ElectCapacity`) | **Battery** and **Charging** stay unknown |
 | Its video is H.264 or H.265 | **Low** and **High** do not play |

@@ -30,13 +30,15 @@ Local**, and the entry has one device.
 
 A `binary_sensor` with device class `motion`.
 
-- **On** when the camera wakes: its motion sensor is what wakes it. The
-  iCSee app wakes it too, and the camera does not say which it was. If
-  the camera is set up to be woken from Home Assistant, a wake-up that
-  somebody asked for, there or in the app, does not count.
-- **On** as well when the camera reports a motion while it is awake.
-  Not every motion is reported, so one that happens while **Keep
-  awake** holds the camera can be missed.
+- **On** when the camera reports a motion, 1 to 3 seconds after it
+  woke. That is the same report the iCSee app makes a notification of.
+- **Not at every wake-up.** The camera's motion sensor wakes it for
+  anything warm that moves, such as a cloth in the sun. It then looks
+  again, and reports only some of the wake-ups. **Awake** and **Last
+  wake-up** show all of them.
+- **What the camera does not report is missed.** Someone who walks past
+  quickly can wake it without a report. The app does not tell of it
+  either.
 - **Off** one minute after the last motion. The camera never says that
   a motion ended.
 - It does not turn on while the camera is not logged in to: see
@@ -58,15 +60,15 @@ at once.
 An `image`: the picture of the last motion. Its state is the time it was
 taken.
 
-- One is taken when a motion wakes the camera, and another when the
-  camera reports a motion itself.
-- **It goes with [Motion](#motion).** If the camera is set up to be
-  [woken](#wake-up), a wake-up that somebody asked for does not change
-  it. Neither does looking at the video. **Low** and **High** show the
-  picture of those.
+- One is taken as soon as the camera wakes. If the camera then reports
+  a motion, that one is shown here, and another is taken and takes its
+  place.
+- **It goes with [Motion](#motion).** A wake-up without a report does
+  not change it, and neither does looking at the video. **Low** and
+  **High** show the picture of those.
 - **Over a weak Wi-Fi link it can take seconds to arrive.** **Motion**
-  then waits for it, or turns on first and the picture follows. It is
-  waited for until 8 seconds after the camera woke.
+  can then turn on first, and the picture follows. It is waited for
+  until 8 seconds after the camera woke.
 - It is kept in memory, one per camera, and unknown after a restart
   until the next motion. `image.snapshot` saves it to a file.
 - Until version 0.2.0 it was called **Picture**, and changed at every
@@ -112,7 +114,7 @@ in your router: see the
 - If the camera does not wake within 9 seconds, the press fails, and an
   automation that pressed the button stops there.
 - It does not turn **Motion** on, and does not change **Motion
-  picture**.
+  picture**, unless the camera reports a motion while it is awake.
 
 ### Battery and Charging
 
@@ -149,23 +151,22 @@ address is the one the camera was set up with.
 |---|---|
 | 0 to 0.5 | Home Assistant notices: **Awake** and **Last wake-up** |
 | 0.2 to 0.5 later | One login, and the camera takes a picture |
-| 0.2 to 0.4 later | The serial number is checked. At a motion: **Motion picture**, then **Motion** and **Last motion** |
+| 0.2 to 0.4 later | The serial number is checked. **Low** and **High** show the picture |
 | right after | **Battery** and **Charging** |
-| about 1.4 | If the camera reports the motion as well: a second **Motion picture** |
-| about 3 | Home Assistant hangs up, unless **Keep awake** is on or someone looks at the video |
+| 1 to 3, or later | If the camera reports a motion: **Motion picture**, then **Motion** and **Last motion**, and right after a second **Motion picture** |
+| 2 after the report, or 8 without one | Home Assistant hangs up, unless **Keep awake** is on or someone looks at the video |
 
-An automation that starts with **Motion** has those seconds to turn
-**Keep awake** on. After a report of a motion the connection is held
-for 2 more seconds. The camera goes back to sleep soon after the last
-connection is closed: in the two cases that were measured, at once and
-after 1.6 seconds.
+An automation that starts with **Motion** has 2 seconds to turn **Keep
+awake** on. A camera that nobody holds awake falls asleep about 14
+seconds after it woke, so the wait for a report does not keep it awake
+for longer. One that was held for longer than that sleeps soon after the
+last connection is closed: in the two cases that were measured, at once
+and after 1.6 seconds.
 
 These are the times over a good Wi-Fi link. Over a weak one the picture
-takes longer, and everything after it waits: with a signal of -72 dBm,
-**Motion** came 2 to 3 seconds after the camera woke. Home Assistant
-then hangs up as soon as it has the picture, and after 8 seconds at the
-latest. If the camera stops answering in the middle of it, **Motion**
-turns on all the same, without a new picture.
+takes longer, and everything after it waits. If the camera stops
+answering in the middle of it, a motion it had reported by then is told
+all the same, without a new picture.
 
 The seconds are counted from when the camera first answers. Before that
 it has to start up, and how long that takes after something moved was

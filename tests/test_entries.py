@@ -64,7 +64,7 @@ async def test_a_camera_that_was_never_awake_knows_nothing_yet(hass, porch):
 
 async def test_a_wake_up_with_a_motion(hass, porch):
     await porch.wake()
-    await until(hass, lambda: porch.watch.battery and porch.watch.picture)
+    await until(hass, lambda: porch.watch.battery and porch.watch.last_motion)
     assert (state(hass, AWAKE), state(hass, MOTION), state(hass, CHARGING)) == ("on", "on", "on")
     assert "unknown" not in {state(hass, LAST_MOTION), state(hass, LAST_WAKE), state(hass, PICTURE)}
 
@@ -73,14 +73,27 @@ async def test_a_wake_up_with_a_motion(hass, porch):
     assert (state(hass, MOTION), state(hass, CHARGING)) == ("on", "on")         # for a minute; as last read
 
 
-async def test_a_wake_up_without_an_alarm_is_a_motion_too(hass, make_camera, add_entry, start):
-    camera = await make_camera(alarm=None)
-    add_entry()
-    await start()
-    await camera.wake()
-    await until(hass, lambda: state(hass, PICTURE) != "unknown" and camera.held == 0)
-    assert (state(hass, AWAKE), state(hass, MOTION)) == ("on", "on")
-    assert state(hass, LAST_MOTION) != "unknown"
+async def test_a_wake_up_without_an_alarm_is_no_motion_and_does_not_hide_the_next_one(hass, porch):
+    turned_on = []
+
+    @callback
+    def changed(event):
+        if event.data["entity_id"] == MOTION and event.data["new_state"].state == "on":
+            turned_on.append(porch.logins)
+    hass.bus.async_listen("state_changed", changed)
+    porch.alarm = None
+    await porch.wake()
+    await until(hass, lambda: porch.logins and porch.held == 0)
+    assert (state(hass, AWAKE), state(hass, MOTION)) == ("on", "off")
+    assert state(hass, LAST_WAKE) != "unknown"
+    assert {state(hass, e) for e in (LAST_MOTION, PICTURE)} == {"unknown"}
+    assert (await async_get_image(hass, LOW)).content == porch.watch.picture.data
+    await porch.sleep()
+    await until(hass, lambda: state(hass, AWAKE) == "off")
+    porch.alarm = "PIRAlarm"
+    await porch.wake()
+    await until(hass, lambda: state(hass, MOTION) == "on")
+    assert turned_on == [2]
 
 
 async def test_the_picture_is_there_when_motion_turns_on(hass, porch):

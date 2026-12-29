@@ -22,8 +22,8 @@ Home Assistant ──► camera, TCP port 34567, twice a second (*)
    ├── no answer: it sleeps
    │
    └── it answers: it woke ──► Awake
-         one login, a picture ──► Motion picture, Motion
-         the battery, a wait for its alarm
+         one login, a picture, the battery
+         a wait for its alarm ──► Motion picture, Motion
          then the connection is closed, and the camera sleeps again
 
 (*) or not at all, if the camera can be woken from Home Assistant:
@@ -43,14 +43,19 @@ turn on: [waking a camera](#waking-a-camera).
 ## Noticing a wake-up
 
 A solar camera has a small motion sensor (PIR) that stays on while the
-rest of it sleeps. A motion wakes the camera, it stays awake for about
-12 seconds, and only then does its port answer. So a port that opens
-is the first sign that something happened, and for most wake-ups the
-only one: the camera that was watched for two weeks sent a motion alarm
-in 114 of 601 visits. This is why a wake-up is taken as a motion. The
-iCSee app wakes a camera too, and nothing the camera says tells the two
-apart. Only when the app's request [passes through Home
-Assistant](#waking-a-camera) is it known.
+rest of it sleeps. Something warm that moves wakes the camera, it stays
+awake for about 14 seconds, and only then does its port answer. So a
+port that opens is the first sign that something happened.
+
+**It is not a motion yet.** The camera looks again once it is awake, and
+sends a motion alarm in some of the wake-ups only: in 114 of 601 visits
+of one camera in two weeks. On another one, a day's alarms were compared
+with the notifications in the iCSee app. The 8 alarms that were received
+were 8 of the app's 9 notifications, all with a person in the picture,
+while the camera woke about 170 times. The ninth was probably sent when
+nobody was listening: the visits lasted 3 seconds then, and subscribed
+to the alarms after the picture. Up to version 0.2.2 every wake-up was
+told as a motion.
 
 `watcher.py` tries the port of each camera, waits half a second for an
 answer and tries again. A sleeping camera
@@ -74,27 +79,31 @@ One wake-up is one visit, with one login:
 
 1. **The login.** A login the camera refuses is never sent again: see
    [The camera's password](#the-cameras-password).
-2. **A picture**, before anything else is asked. The camera takes about
-   0.2 seconds to answer any request, and what woke it does not wait.
-   If none comes within 1.5 seconds, the visit goes on without.
-3. **The serial number** has to be the one that was set up. Addresses
+2. **The subscription to alarms.** The camera sends its motion alarm,
+   if it sends one, only to whoever is subscribed by then: 0.8 to 3
+   seconds after its port opened, as far as was measured, and maybe
+   later.
+3. **A picture**, at once. The camera takes about 0.2 seconds to answer
+   any request, and what woke it does not wait. If none comes within 1.5
+   seconds, the visit goes on, and the picture is kept when it comes.
+4. **The serial number** has to be the one that was set up. Addresses
    change hands: the picture of another camera is thrown away, and the
-   camera is left alone. If it is the right one, the picture is shown
-   and the wake-up is told as a motion, in this order, so that an
-   automation that starts with the motion finds the picture there.
-4. **The subscription to alarms.** The camera sends its motion alarm,
-   if it sends one, only to whoever is subscribed by then: 1.4 seconds
-   after its port opened in the middle of the cases, and 2.9 at most.
+   camera is left alone. An alarm that came before the camera is known
+   to be the right one is told now.
 5. **The battery.** It could be read like a setting, but what is
    stored there is often wrong. The camera is asked to report it
    instead. The report is far off now and then too (74, 51 and 74 % at
    three wake-ups in a row), so what is shown is the middle one of the
    last three, if another one agrees with it or all three go the same
    way.
-6. **The wait for the alarm**, until 3 seconds after the port opened,
-   or 2 seconds after the alarm. An alarm in that time is about the
-   motion that was told already, and only brings another picture. Then
-   the connection is closed.
+6. **The wait for the alarm**, until 8 seconds after the port opened.
+   When it comes, the picture taken before is shown as the one of the
+   motion and then the motion is told, in this order, so that an
+   automation that starts with the motion finds the picture there.
+   Another picture is taken at that moment. The connection is closed 2
+   seconds after the alarm, or when the 8 seconds are over. The camera
+   is awake for longer than that anyway: 14.0 seconds on average with
+   visits of 4 to 5 seconds, and 13.8 with visits of 3.
 
 If three logins in a row fail without being refused, the next is tried
 an hour later.
@@ -153,8 +162,6 @@ end.
   (`NetWork.HeartBeatServCfg`), which is read at each wake-up and kept
   with the entry. It is another one after most wake-ups. Only an
   address on the internet is accepted.
-- **A wake-up that follows such a request within 15 seconds is no
-  motion.** Otherwise it is one, as without all this.
 - **A camera that is not set up to be woken is not passed on.** Which
   server it meant is not known, since its settings cannot be read. So
   the router's rule must leave it out.

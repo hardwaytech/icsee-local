@@ -12,31 +12,32 @@ says nothing: without that option, and with it after a restart, until the camera
 
 The visit:
 
-    1. one login, and a picture at once, before anything else is asked: the camera takes about 0.2 s
-       to answer any request, and what woke it does not wait
-    2. the camera's serial number has to be the one that is set up, or the picture is thrown away.
-       Then the picture is shown and the wake-up is told as a motion, in this order, so that an
-       automation that starts with the motion finds the picture there. A wake-up is a motion: a
-       camera that was watched for two weeks sent an alarm in only one wake-up out of five, although
-       it is its motion sensor that wakes it. The iCSee app wakes a camera too, and nothing the
-       camera says tells the two apart. So the motion is told, without a picture, even when the
-       visit does not get this far
-    3. a subscription to its alarms. The camera sends its motion alarm, if it does, 1.4 s after the
-       port opened in the middle, 2.9 s at most, and only to whoever is subscribed by then
+    1. one login, and a subscription to its alarms: the camera sends its motion alarm 1 to 3 s after
+       the port opened, or later, and only to whoever is subscribed by then
+    2. a picture, at once: the camera takes about 0.2 s to answer any request, and what woke it does
+       not wait
+    3. the camera's serial number has to be the one that is set up, or the picture is thrown away.
+       An alarm that came before that was known is told now
     4. its battery
-    5. the connection is closed 3 s after the port opened, or 2 s after a motion
+    5. the connection is closed 2 s after the motion, or after ALARM_WAIT if there is none. A camera
+       is awake for longer than that anyway
 
-Over a weak Wi-Fi link the picture takes seconds, and what is asked after it waits for it. It is kept
-when it comes late, and a visit stays for it, but no longer than LATE_PICTURE: a camera is awake for
-those seconds anyway.
+A motion is what the camera itself tells as one, with that alarm. A wake-up alone is none: the motion
+sensor wakes a camera for anything warm that moves, such as a cloth in the sun, 150 times in two
+hours. The camera then looks again, and sends its alarm in some of the wake-ups only: the same ones
+that the iCSee app has in its list, all of them with a person in the picture where that was compared.
+The picture taken when it woke is shown as the one of the motion just before the motion is told, so
+that an automation that starts with the motion finds it there. Another one is taken at the alarm.
+
+Over a weak Wi-Fi link a picture takes seconds, and what is asked after it waits for it. It is kept
+when it comes late, and a visit stays for it, for ALARM_WAIT at most.
 
 A connection keeps a camera awake and uses up its battery, so none is held for longer than that,
 unless someone wants the camera awake: "Keep awake" is on, or somebody is looking at its video.
 Even then it is let go after HOLD_LIMIT, and left alone until it has slept.
 
 A sleeping camera can be woken only over the connection it keeps itself, and only when that comes to
-Home Assistant (heartbeat.py), which is an option. A wake-up that was asked for in that way, by Home
-Assistant or by the iCSee app, is no motion. Everything else here works without it.
+Home Assistant (heartbeat.py), which is an option. Everything else here works without it.
 
 This module does not import Home Assistant.
 """
@@ -62,22 +63,19 @@ _LOGGER = logging.getLogger(__name__)
 PROBE_TIMEOUT = 0.5       # how long a try waits for the port; an awake camera answers in a few hundredths
 PROBE_EVERY = 0.5         # from the start of a try to the start of the next
 PROBE_SOON = 0.25         # both, for a camera that said that it is waking
-FIRST_PICTURE = 1.5       # how long the picture of a wake-up may hold up the news of the motion
+FIRST_PICTURE = 1.5       # how long the picture of a wake-up may hold up the news of a motion
 WAKE_GAP = 5.0            # a single try fails now and then during a wake-up: asleep is this long without an answer
-ALARM_WAIT = 3.0          # how long after the port opened a visit waits for the motion alarm
+ALARM_WAIT = 8.0          # how long after the port opened a visit waits for the motion alarm, or a late picture
 LINGER = 2.0              # how long after a motion, so that an automation can still turn "Keep awake" on
-LATE_PICTURE = 8.0        # how long after the port opened a visit waits for a picture that is still on its way
 FEED_LINGER = 5.0         # a video nobody looks at is kept this long, for a player that comes back
 HOLD_LIMIT = 300.0        # the longest a camera is kept awake in one go
 SAME_ALARM = 1.0          # the same alarm, told over several connections
 FRESH = 0.4               # a picture younger than this is not taken again
 WAKE_WAIT = 9.0           # until a camera that is told to wake answers: 5 s. A player waits 10 s for its video
-ASKED = 15.0              # a wake-up this soon after the camera was told to wake is no motion
 VIDEO_PAUSE = 3600.0      # after HOLD_LIMIT, opening the video does not wake the camera for this long
 MAX_FAILURES = 3          # logins in a row that did not work, without being refused...
 FAILURE_PAUSE = 3600.0    # ...and how long no other is tried
 
-WAKE_UP = "wake-up"        # what a motion is called that is known from the wake-up alone
 NEAR = 3                   # percent: two readings of a battery this close agree
 MOTION_ALARMS = frozenset({"PIRAlarm", "HumanDetect", "appEventHumanDetectAlarm", "MotionDetect", "VideoMotion"})
 
@@ -104,6 +102,11 @@ def fingerprint(user: str, password: str) -> str:
 class Picture:
     data: bytes = field(repr=False)
     taken: datetime
+
+    @property
+    def age(self) -> float:
+        """In seconds."""
+        return (datetime.now(UTC) - self.taken).total_seconds()
 
 
 class Steady:
@@ -178,7 +181,7 @@ class Watch:
     """One camera, from start() to stop().
 
     on_change()   something below changed
-    on_motion()   something moved: the camera woke, or told a motion while it was awake
+    on_motion()   something moved: the camera said so
     """
 
     def __init__(self, camera: Camera, on_change: Callable[[], None], on_motion: Callable[[], None]) -> None:
@@ -198,12 +201,10 @@ class Watch:
         self.motion_picture: Picture | None = None    # the last one of a motion
         self.last_wake: datetime | None = None
         self.last_motion: datetime | None = None
-        self.alarm: str | None = None                 # what the camera called the last motion, or WAKE_UP
+        self.alarm: str | None = None                 # what the camera called the last motion
         self.resting = False                          # it was held for HOLD_LIMIT: left alone until it has slept
         self._seen = 0.0                              # when the camera last answered, by the loop's clock
         self._moved = float("-inf")                   # when there last was a motion
-        self._alarmed = float("-inf")                 # when it last told one itself
-        self._woken = float("-inf")                   # when the wake-up began that was told as a motion
         self._held_since: float | None = None
         self._lookers = 0                             # who looks at its still pictures as they come
         self._visiting: Session | None = None         # the connection of the visit there is now
@@ -373,12 +374,11 @@ class Watch:
             return
         self._seen = now
         woke = not self.awake
-        moved = woke and not (self.line and self.line.was_told(ASKED))
         if woke:
             self.awake, self.last_wake = True, datetime.now(UTC)
             self._on_change()
         if (woke or self._wanted()) and self._may_log_in():
-            await self._visit(opened, now, moved)
+            await self._visit(opened, now)
         else:
             opened[1].close()
 
@@ -406,27 +406,35 @@ class Watch:
 
     # ------------------------------------------------------------ a visit
 
-    async def _enter(self, opened: tuple, moved_at: float | None = None, **handlers) -> Session:
+    async def _enter(self, opened: tuple, opened_at: float | None = None, **handlers) -> Session:
         """Log in over a connection just opened, once, and make sure it is the right camera.
-        `moved_at`: it woke by itself, so there was a motion, which is told here with a picture."""
+        `opened_at`: this is a visit, and begins with a picture."""
         loop = asyncio.get_running_loop()
-        picture = None
+        known = False                                  # that it is the right camera
+        picture: Picture | None = None
+        early: list[str] = []                          # what it told before that
+
+        def alarm(event: str) -> None:
+            if known:
+                self._alarm(event)
+            else:
+                early.append(event)
 
         def late(data: bytes) -> None:
-            """The picture of the wake-up, after it was not waited for any more. One that comes later
-            still is not of the motion: somebody looks at the camera."""
+            """A picture of the visit, after it was not waited for any more. One that comes later still
+            is not of the motion: somebody looks at the camera."""
             nonlocal picture
-            if moved_at is None or picture or loop.time() - moved_at > LATE_PICTURE:
+            if opened_at is None or loop.time() - opened_at > ALARM_WAIT:
                 return
             picture = Picture(data, datetime.now(UTC))
-            if self._woken == moved_at:                # the motion was told already
-                self.picture = self.motion_picture = picture
-                self._on_change()
+            if known:
+                self._keep(picture, of_motion=self._moved >= opened_at)
 
-        session = Session(*opened, on_alarm=self._alarm, on_battery=self._told_battery, on_picture=late, **handlers)
+        session = Session(*opened, on_alarm=alarm, on_battery=self._told_battery, on_picture=late, **handlers)
         try:
             await session.login(self.camera.user, self.camera.password)
-            if moved_at is not None:
+            await session.subscribe()
+            if opened_at is not None:
                 picture = await self._first_picture(session)      # or late() has it, from here on
             about = await session.about()
             if self.camera.serial and about.serial != self.camera.serial:
@@ -435,13 +443,11 @@ class Watch:
                                 "address is changed with Reconfigure", self.camera.name, self.camera.host)
                 self._on_change()
                 raise ProtocolError("another camera answers at its address")
-            if moved_at is not None:
-                self._woken = moved_at
-                if picture:
-                    self.picture = self.motion_picture = picture
-                    self._on_change()
-                self._motion(WAKE_UP)
-            await session.subscribe()
+            known = True
+            if picture:
+                self._keep(picture)
+            for event in early:
+                self._alarm(event)
         except LoginRefused as error:
             self.problem = REFUSED
             _LOGGER.warning("Camera %s: %s. It is not tried again until the login is changed with Reconfigure: "
@@ -452,9 +458,8 @@ class Watch:
         except BaseException as error:
             await session.close()
             if isinstance(error, ProtocolError) and not self.problem:
-                if moved_at is not None and self._woken != moved_at:
-                    self._woken = moved_at
-                    self._motion(WAKE_UP)
+                for event in early:                    # without a picture: nobody said whose it is
+                    self._alarm(event)
                 self._failures += 1
                 if self._failures >= MAX_FAILURES:
                     self._failures = 0
@@ -468,20 +473,19 @@ class Watch:
             self._on_change()
         return session
 
-    async def _visit(self, opened: tuple, opened_at: float, moved: bool) -> None:
+    async def _visit(self, opened: tuple, opened_at: float) -> None:
         loop = asyncio.get_running_loop()
-        session = self._visiting = await self._enter(opened, opened_at if moved else None)
+        session = self._visiting = await self._enter(opened, opened_at)
         try:
-            if not moved:
-                await self._take(session)
             with contextlib.suppress(ProtocolError):         # a camera that does not know the request
                 await session.report_battery()
             if self.line:
                 with contextlib.suppress(ProtocolError):
                     self.line.set_address(await session.heartbeat_address())
             while session.alive:
-                until = max(opened_at + ALARM_WAIT, self._moved + LINGER,
-                            opened_at + LATE_PICTURE if moved and session.owes_picture else 0.0)
+                until = self._moved + LINGER
+                if self._moved < opened_at or session.owes_picture:
+                    until = max(until, opened_at + ALARM_WAIT)
                 if loop.time() >= until:
                     break
                 with contextlib.suppress(asyncio.TimeoutError):
@@ -497,23 +501,19 @@ class Watch:
         else:
             await session.close()
 
-    def _motion(self, what: str) -> None:
-        self._moved, self.last_motion, self.alarm = asyncio.get_running_loop().time(), datetime.now(UTC), what
-        self._on_motion()
-        self._on_change()
-
     def _alarm(self, event: str) -> None:
+        """The camera told an alarm."""
         now = asyncio.get_running_loop().time()
         if event not in MOTION_ALARMS:
             _LOGGER.debug("Camera %s told an alarm that is no motion: %s", self.camera.name, event)
             return
-        if now - self._alarmed < SAME_ALARM:
+        if now - self._moved < SAME_ALARM:
             return
-        self._alarmed = now
-        if now - self._woken < ALARM_WAIT:           # about the motion that woke it, which was told already
-            self._moved, self.alarm = now, event
-        else:
-            self._motion(event)
+        self._moved, self.last_motion, self.alarm = now, datetime.now(UTC), event
+        if self.picture and self.picture.age < ALARM_WAIT:       # the one taken when it woke
+            self._keep(self.picture, of_motion=True)
+        self._on_motion()
+        self._on_change()
         if session := self._session():
             self._soon(self._take(session, of_motion=True))
 
@@ -530,6 +530,12 @@ class Watch:
         """A connection there is anyway."""
         return next((session for session in (self._hold, self._visiting, *(s for _f, s in self._feeds.values()))
                      if session is not None and session.alive), None)
+
+    def _keep(self, picture: Picture, of_motion: bool = False) -> None:
+        self.picture = picture
+        if of_motion:
+            self.motion_picture = picture
+        self._on_change()
 
     async def _first_picture(self, session: Session) -> Picture | None:
         """The picture of a wake-up. It is not kept here: whose picture it is, is not known yet."""
@@ -549,16 +555,12 @@ class Watch:
                 _LOGGER.debug("Camera %s sent no picture: %s", self.camera.name, error)
                 return
             if data:
-                self.picture = Picture(data, datetime.now(UTC))
-                if of_motion:
-                    self.motion_picture = self.picture
-                self._on_change()
+                self._keep(Picture(data, datetime.now(UTC)), of_motion)
 
     async def current_picture(self) -> bytes | None:
         """The last picture. While a connection is held anyway, one taken now."""
         session = self._session()
-        if session and not self._taking.locked() and (
-                self.picture is None or (datetime.now(UTC) - self.picture.taken).total_seconds() > FRESH):
+        if session and not self._taking.locked() and (self.picture is None or self.picture.age > FRESH):
             await self._take(session)
         return self.picture.data if self.picture else None
 

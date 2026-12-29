@@ -1,9 +1,9 @@
 """The "Motion picture" image of a camera's device: the last picture the camera took at a motion.
 
-One is taken at every wake-up that is a motion, right after the login and before anything else is
-asked, and it is there when Motion turns on. Another is taken when the camera tells a motion itself.
-The state is the time it was taken. A wake-up somebody asked for, a look at the video and the first
-visit in the dialog do not change it: those pictures are shown by Low and High only (camera.py).
+One is taken at every wake-up, right after the login. When the camera then tells a motion, that is the
+one shown here, and it is there when Motion turns on. Another is taken at that moment and takes its
+place. The state is the time it was taken. A wake-up without a motion, a look at the video and the
+first visit in the dialog do not change it: those pictures are shown by Low and High only (camera.py).
 
 The picture is kept in memory: after a Home Assistant restart the entity is unknown until the next
 motion. `image.snapshot` saves it to a file.
